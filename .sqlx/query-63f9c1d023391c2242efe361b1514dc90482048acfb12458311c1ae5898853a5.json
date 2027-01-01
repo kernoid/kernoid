@@ -1,0 +1,120 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, node_id, expires_at, password_hash IS NOT NULL AS \"password!\", created_by, created_at,\n                    may_read, may_add, may_download\n             FROM file_links WHERE owner_id = $1 AND ($2::uuid IS NULL OR node_id = $2) ORDER BY created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "node_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "password!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "created_by",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "may_read",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "may_read"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "may_add",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "may_add"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "may_download",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "may_download"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "63f9c1d023391c2242efe361b1514dc90482048acfb12458311c1ae5898853a5"
+}

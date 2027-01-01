@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n                           SELECT 1 FROM access_tokens k\n                           JOIN applications p ON p.id = k.application_id\n                           LEFT JOIN live_sessions s ON s.id = k.session_id\n                           WHERE k.token_hash = $1 AND k.account_id = $2 AND k.expires_at > now()\n                             AND p.active\n                             AND (k.session_id IS NULL OR s.ends_at > now())\n                       ) AS \"stands!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stands!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8762d63b6251d82b2647c0863bdac5e565eae8034a7db9d0081424d4e405a713"
+}

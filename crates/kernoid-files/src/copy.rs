@@ -14,7 +14,9 @@ use uuid::Uuid;
 
 use crate::{
     FileAccess, Files, FilesError, Locked, NodeInfo, OnExists, Result, Rights, Role, SetOptions, View, changes,
-    changes::Change, check_name, content, node,
+    changes::Change,
+    check_name, content, node,
+    policy::{self, Taken},
 };
 
 /// A copy to make: of `node` in the store `from` reaches, below `parent` of the store `to` reaches, as `name`; with
@@ -67,6 +69,7 @@ struct Row {
     vault: bool,
     content: Option<Uuid>,
     size: i64,
+    media_type: Option<String>,
     prefix: Option<String>,
     malware: Option<String>,
 }
@@ -80,7 +83,7 @@ async fn read(connection: &mut PgConnection, account: Uuid, id: Uuid) -> Result<
                SELECT n.id, tree.level + 1 FROM file_nodes n JOIN tree ON n.parent_id = tree.id)
            SELECT n.id, n.parent_id, tree.level AS "level!", n.node_type = 'directory' AS "directory!", n.name,
                   n.changed, n.space_id IS NOT NULL AS "vault!", n.content_id,
-                  coalesce(n.size, 0) AS "size!", c.prefix AS "prefix?", c.malware AS "malware?"
+                  coalesce(n.size, 0) AS "size!", n.media_type, c.prefix AS "prefix?", c.malware AS "malware?"
            FROM tree JOIN file_nodes n ON n.id = tree.id LEFT JOIN file_contents c ON c.id = n.content_id
            ORDER BY tree.level, n.id"#,
         id,
@@ -98,6 +101,7 @@ async fn read(connection: &mut PgConnection, account: Uuid, id: Uuid) -> Result<
         vault: row.vault,
         content: row.content_id,
         size: row.size,
+        media_type: row.media_type,
         prefix: row.prefix,
         malware: row.malware,
     });
@@ -207,12 +211,24 @@ impl Files {
             file.id
         } else {
             target.guard_members(&mut tx, to, parent).await?;
-            let (name, gone) = node::place(&mut tx, &mut target, to, modseq, parent, name, None, &options).await?;
+            let (name, gone) =
+                node::place(&mut tx, &mut target, to, modseq, parent, name.clone(), None, &options).await?;
             destroyed = gone;
             target.charge(&mut tx, rows.iter().map(|row| row.size).sum()).await?;
             insert(&mut tx, &target, &rows, id, parent, &name, modseq).await?;
             id
         };
+        let taken: Vec<Taken<'_>> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| !row.directory)
+            .map(|(n, row)| Taken {
+                name: if n == 0 { &name } else { &row.name },
+                media_type: row.media_type.as_deref().unwrap_or_default(),
+                size: Some(row.size as u64),
+            })
+            .collect();
+        policy::check(&mut *tx, to.owner, &taken).await?;
         let original = original(node, &rows);
         if let Some(source) = &mut other {
             if moving {

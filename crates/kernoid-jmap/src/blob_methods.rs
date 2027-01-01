@@ -49,6 +49,7 @@ impl From<BlobError> for SetError {
             | BlobError::Files(FilesError::Refused(refused @ Refused::Infected(_))) => {
                 Self::forbidden(refused.to_string())
             }
+            BlobError::Files(error @ FilesError::Policy { .. }) => error.into(),
             BlobError::Refused(refused) => Self::new("serverFail", refused.to_string()),
             _ => Self::of("serverFail"),
         }

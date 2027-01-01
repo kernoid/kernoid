@@ -10,11 +10,12 @@ use jiff_sqlx::ToSqlx;
 use kernoid_store::{
     BlobError, garbage,
     parts::{self, PartsError, Stored},
+    policies::Policies,
 };
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Locked, Result};
+use crate::{Files, FilesError, Locked, Result, policy};
 
 /// Content stored in object storage, not yet given to a file: below `prefix` in `tenant`'s space.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,8 +68,15 @@ impl Files {
         let tenant = self.tenant_of(owner).await?;
         let prefix = format!("files/{owner}/{}", Uuid::now_v7());
         let due = Timestamp::now() + garbage::PENDING;
-        let stored =
-            parts::put(&self.blobs, &self.pool, tenant, &prefix, content, self.limits.max_file_size, due).await?;
+        // No more is read than the store takes.
+        let policies = Policies::of_store(&self.pool, owner).await?;
+        let allowed = policy::largest(&policies).filter(|allowed| *allowed < self.limits.max_file_size);
+        let limit = allowed.unwrap_or(self.limits.max_file_size);
+        let stored = parts::put(&self.blobs, &self.pool, tenant, &prefix, content, limit, due).await;
+        let stored = stored.map_err(FilesError::from).map_err(|error| match (error, allowed) {
+            (FilesError::TooLarge { .. }, Some(allowed)) => policy::too_large(&policies, allowed),
+            (error, _) => error,
+        })?;
         Ok(Content { tenant, prefix, stored })
     }
 

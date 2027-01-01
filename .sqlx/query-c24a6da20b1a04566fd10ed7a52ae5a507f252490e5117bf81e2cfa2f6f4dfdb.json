@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM policy_declarations WHERE instance_id IS NOT DISTINCT FROM $1 AND program = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c24a6da20b1a04566fd10ed7a52ae5a507f252490e5117bf81e2cfa2f6f4dfdb"
+}

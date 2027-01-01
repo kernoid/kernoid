@@ -52,6 +52,9 @@ pub struct Config {
     /// How much may be sent, uploaded and asked for (KPR 0021).
     #[serde(default)]
     pub limits: Limits,
+    /// Logging in, as far as it is the installation's and no policy's (KPR 0027).
+    #[serde(default)]
+    pub login: Login,
     /// Receiving mail from other servers (KPR 0002, 9); without this table, no process listens for it.
     pub smtp: Option<Smtp>,
     /// Mail clients over IMAP and POP3 (KPR 0002, 11.2, 11.3); without this table, no process listens for them.
@@ -338,6 +341,15 @@ fn default_max_file_size() -> u64 {
 
 fn default_versions_kept() -> u32 {
     10
+}
+
+/// Logging in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Login {
+    /// A file of leaked passwords that new passwords are looked up in: SHA-1 hashes in hex, one a line, sorted, each maybe
+    /// followed by `:` and a count. It is read on this machine; nobody else is asked.
+    pub leaked_passwords: Option<std::path::PathBuf>,
 }
 
 /// The installation's limits (KPR 0021, 3); `0` is no limit. Tenants bound the first three themselves, up to these.

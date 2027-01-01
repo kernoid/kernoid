@@ -24,6 +24,7 @@
 //!    any method runs (`request.rs`).
 //! 8. **Sharing:** `shareWith` through `sharing.rs`.
 
+use kernoid_core::policy::Level;
 use std::collections::{HashMap, HashSet};
 
 use jiff::tz::TimeZone;
@@ -82,6 +83,11 @@ impl SetError {
 
     pub fn forbidden(description: impl Into<String>) -> Self {
         Self::new("forbidden", description)
+    }
+
+    /// A policy of the administration does not allow it (KPR 0027, 4): which, and whose.
+    pub fn policy(policy: &str, origin: Option<Level>, description: &str) -> Self {
+        Self::forbidden(description).with("policy", json!(policy)).with("origin", json!(origin))
     }
 
     pub fn invalid(description: impl Into<String>) -> Self {

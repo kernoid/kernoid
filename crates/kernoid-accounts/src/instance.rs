@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The instance: one identity provider with its own domains and its administrators. Its events are owned by the instance itself.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kernoid_store::events::{
     Error, Event,
@@ -59,6 +59,12 @@ pub enum InstanceEvent {
     /// Its secret was replaced; the secret is in `webhook_endpoints`, sealed.
     #[serde(rename = "instance.webhook_secret_changed")]
     WebhookSecretChanged { id: Uuid },
+    /// What the operator allows (KPR 0027); a value of `null` is one: no bound.
+    #[serde(rename = "instance.policy_set")]
+    PolicySet { policy: String, value: serde_json::Value },
+    /// The setting taken back: the default holds.
+    #[serde(rename = "instance.policy_removed")]
+    PolicyRemoved { policy: String },
 }
 
 impl DomainEvent for InstanceEvent {}
@@ -75,6 +81,8 @@ pub struct Instance {
     pub custom_roles: CustomRoles,
     pub registration_tenant: Option<Uuid>,
     pub webhooks: BTreeSet<Uuid>,
+    /// What the operator set (KPR 0027).
+    pub policies: BTreeMap<String, serde_json::Value>,
 }
 
 impl Aggregate for Instance {
@@ -120,6 +128,12 @@ impl Aggregate for Instance {
                 self.webhooks.remove(&id);
             }
             InstanceEvent::WebhookSecretChanged { .. } => {}
+            InstanceEvent::PolicySet { policy, value } => {
+                self.policies.insert(policy, value);
+            }
+            InstanceEvent::PolicyRemoved { policy } => {
+                self.policies.remove(&policy);
+            }
         }
     }
 }
@@ -241,6 +255,13 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 )
                 .execute(&mut *connection)
                 .await?;
+            }
+            InstanceEvent::PolicySet { policy, value } => {
+                crate::policies::store(&mut *connection, (id, None), None, &policy, Some(value), event.created_at)
+                    .await?;
+            }
+            InstanceEvent::PolicyRemoved { policy } => {
+                crate::policies::store(&mut *connection, (id, None), None, &policy, None, event.created_at).await?;
             }
             // The command wrote what is kept of them.
             InstanceEvent::WebhookSet { .. }

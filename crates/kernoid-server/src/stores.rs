@@ -22,6 +22,10 @@ pub enum StartError {
     MainKey(String, String),
     #[error("outbound.ca_roots: {0}")]
     CaRoots(kernoid_http::Error),
+    #[error("login.leaked_passwords: {0}")]
+    LeakedPasswords(std::io::Error),
+    #[error("the program's policies: {0}")]
+    Policies(kernoid_accounts::IdentityError),
     #[error("migrating kernoid's schema: {0}")]
     Migrate(#[from] kernoid_store::MigrateError),
     #[error("connecting to PostgreSQL: {0}")]

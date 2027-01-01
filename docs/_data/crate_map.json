@@ -196,6 +196,7 @@
    ],
    "depends": [
     "kernoid-codec",
+    "kernoid-core",
     "kernoid-crypt",
     "kernoid-platform",
     "kernoid-privacy",
@@ -265,7 +266,8 @@
     "0003",
     "0006",
     "0020",
-    "0023"
+    "0023",
+    "0027"
    ]
   },
   {
@@ -659,6 +661,11 @@
      "name": "log",
      "enables": [],
      "note": "The event log of a space: hybrid logical clocks, chains per device, checkpoints and heads (`log`, KPR 0012, KPR 0013)."
+    },
+    {
+     "name": "policy",
+     "enables": [],
+     "note": "What an administration allows, level by level, what a link to files may do by it, and which files a browser shows (`policy`, `media`, KPR 0027)."
     }
    ],
    "depends": [
@@ -689,7 +696,8 @@
    ],
    "kprs": [
     "0012",
-    "0013"
+    "0013",
+    "0027"
    ]
   },
   {
@@ -1183,6 +1191,7 @@
    "default": [],
    "features": [],
    "depends": [
+    "kernoid-core",
     "kernoid-privacy",
     "kernoid-store"
    ],
@@ -1227,7 +1236,8 @@
    ],
    "kprs": [
     "0005",
-    "0006"
+    "0006",
+    "0027"
    ]
   },
   {
@@ -1435,6 +1445,7 @@
    "depends": [
     "kernoid-accounts",
     "kernoid-codec",
+    "kernoid-core",
     "kernoid-crypt",
     "kernoid-files",
     "kernoid-groupware",
@@ -1558,6 +1569,7 @@
    "features": [],
    "depends": [
     "kernoid-codec",
+    "kernoid-core",
     "kernoid-crypt",
     "kernoid-mime",
     "kernoid-platform",
@@ -1627,7 +1639,8 @@
    ],
    "kprs": [
     "0002",
-    "0006"
+    "0006",
+    "0027"
    ]
   },
   {
@@ -2712,6 +2725,7 @@
     "kernoid-accounts",
     "kernoid-codec",
     "kernoid-config",
+    "kernoid-core",
     "kernoid-crypt",
     "kernoid-embed",
     "kernoid-http",
@@ -2841,7 +2855,8 @@
     "0008",
     "0019",
     "0023",
-    "0024"
+    "0024",
+    "0027"
    ]
   },
   {
@@ -3119,6 +3134,7 @@
    "depends": [
     "kernoid-blob",
     "kernoid-config",
+    "kernoid-core",
     "kernoid-crypt",
     "kernoid-privacy"
    ],
@@ -3187,7 +3203,8 @@
    ],
    "kprs": [
     "0001",
-    "0020"
+    "0020",
+    "0027"
    ]
   },
   {
@@ -3597,6 +3614,21 @@
    "abstract": "This document defines who may invite others to something that has a host: an event or a series, a call, a calendar, a task list or an address book. The host sets a policy – nobody, only with approval, or freely – with rules for persons, groups and mail domains. Whoever may not invite can ask. Every official invitation is made and sent by the host's server, so that nobody has to believe an invitation because of who passed it on. The document defines the policy, its evaluation, the life of an invitation, and how it travels over JMAP, iTIP and to video meetings. Nothing of it is built yet.",
    "file": "kpr/0026-invitations.md",
    "crates": []
+  },
+  {
+   "number": "0027",
+   "title": "Policies: what an administration allows, level by level",
+   "status": "Implemented",
+   "abstract": "This document defines the rules by which an administration bounds what people may do: whether links to files may be made and how long they last, which files a browser shows, what may be uploaded, how long a login lasts, which ways of logging in are allowed. A rule is declared once – its name, its kind, its default. It is set at levels: for the installation, for a tenant, for one file store or space. A lower level can only make it stricter. One function computes what is in force and which level made it so. Programs built on kernoid declare rules of their own, which appear in the same administration and the same audit log.",
+   "file": "kpr/0027-policies.md",
+   "crates": [
+    "kernoid-core",
+    "kernoid-store",
+    "kernoid-accounts",
+    "kernoid-files",
+    "kernoid-mail",
+    "kernoid-server"
+   ]
   }
  ]
 }

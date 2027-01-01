@@ -61,6 +61,9 @@
 - tag: limits
   title: Limits
   text: What a tenant and its accounts may use, and accounts whose sending is stopped.
+- tag: policies
+  title: Policies
+  text: What an administration allows, level by level; the links there are; and what could be stronger.
 - tag: privacy
   title: Privacy
   text: Exports and erasures of a person's data, holds, retention, and consents.

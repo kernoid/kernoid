@@ -13,7 +13,8 @@ use sqlx::PgExecutor;
 use uuid::Uuid;
 
 use crate::{
-    Identity, Result, guard::Versions, limits::LimitScope, role::Principal, services::Service, webhooks::WebhookOwner,
+    Identity, Result, guard::Versions, limits::LimitScope, policies::PolicyScope, role::Principal, services::Service,
+    webhooks::WebhookOwner,
 };
 
 /// Something with a version of its own: an object, or a part of one that has a path of its own.
@@ -63,6 +64,8 @@ const NOT_THE_TENANT: &[&str] = &[
     "tenant.limit_removed",
     "tenant.sending_blocked",
     "tenant.sending_unblocked",
+    "tenant.policy_set",
+    "tenant.policy_removed",
 ];
 
 const NOT_THE_INSTANCE: &[&str] = &[
@@ -74,6 +77,8 @@ const NOT_THE_INSTANCE: &[&str] = &[
     "instance.webhook_set",
     "instance.webhook_removed",
     "instance.webhook_secret_changed",
+    "instance.policy_set",
+    "instance.policy_removed",
 ];
 
 /// What happens to an account that reading the account does not show: what it holds and shares, and what the person
@@ -314,6 +319,22 @@ impl Versioned {
     pub fn limit(tenant: Uuid, meter: &str, scope: LimitScope) -> Self {
         let about = json!({ "meter": meter, "scope": scope });
         Self::setting(("tenant", tenant), &["tenant.limit_set", "tenant.limit_removed"], about)
+    }
+
+    /// A policy as a level set it (KPR 0027); what holds above is no change of it.
+    pub fn policy(scope: PolicyScope, policy: &str) -> Self {
+        match scope {
+            PolicyScope::Instance(instance) => Self::setting(
+                ("instance", instance),
+                &["instance.policy_set", "instance.policy_removed"],
+                json!({ "policy": policy }),
+            ),
+            PolicyScope::Tenant(tenant, place) => Self::setting(
+                ("tenant", tenant),
+                &["tenant.policy_set", "tenant.policy_removed"],
+                json!({ "policy": policy, "place": place }),
+            ),
+        }
     }
 
     /// The tenant where people without an address of a tenant register.

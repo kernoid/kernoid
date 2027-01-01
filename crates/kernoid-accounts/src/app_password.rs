@@ -12,10 +12,14 @@ use kernoid_store::events::{Error, InlineFuture, inline};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use kernoid_core::policy::kernoid::{self, names};
+use kernoid_store::policies::Policies;
+
 use crate::{
     Address, Identity, IdentityError, Result,
     account::{Account, AccountEvent, AccountInfo, project},
     logged_in::LoggedIn,
+    policies::refused_by,
     role::Admin,
     services::Service,
     throttle::{FAILURES_PER_ADDRESS, FAILURES_PER_NAME, address_key, name_key},
@@ -102,7 +106,23 @@ fn generate() -> Result<String> {
 
 /// Whether the account's own password may log a mail program in: it has no second factor and needs none.
 pub(crate) async fn password_suffices(pool: &PgPool, account: Uuid) -> sqlx::Result<bool> {
+    if !policies_of(pool, account).await?.get(names::LOGIN_METHODS).value.words().contains(kernoid::PASSWORD) {
+        return Ok(false);
+    }
     Ok(crate::mfa_status(pool, account).await?.is_some_and(|status| !status.required && !status.has_factor))
+}
+
+/// Whether programs may log in with app passwords of the account (KPR 0027, 5.3).
+pub(crate) async fn app_passwords_allowed(pool: &PgPool, account: Uuid) -> sqlx::Result<bool> {
+    Ok(policies_of(pool, account).await?.is(names::APP_PASSWORDS_ALLOWED))
+}
+
+/// What holds for an account, as one of its tenant.
+async fn policies_of(pool: &PgPool, account: Uuid) -> sqlx::Result<Policies> {
+    match sqlx::query_scalar!("SELECT tenant_id FROM accounts WHERE id = $1", account).fetch_optional(pool).await? {
+        Some(tenant) => Policies::of_tenant(pool, tenant, None).await,
+        None => Ok(Policies::default()),
+    }
 }
 
 impl Identity {
@@ -122,6 +142,10 @@ impl Identity {
     ) -> Result<(Uuid, String)> {
         let name = crate::valid_name(name)?;
         let (instance, tenant) = self.account_owner(account).await?;
+        let policies = Policies::of_tenant(self.pool(), tenant, None).await?;
+        if !policies.is(names::APP_PASSWORDS_ALLOWED) {
+            return Err(refused_by(&policies, names::APP_PASSWORDS_ALLOWED, "app passwords are not allowed here"));
+        }
         let secret = generate()?;
         let (id, hashed, stored_name) = (Uuid::now_v7(), hash(&secret), name.clone());
         let store = inline(move |connection, events| {
@@ -354,7 +378,9 @@ impl Identity {
             }
             None => None,
         };
-        if let Some(account) = account {
+        if let Some(account) = account
+            && app_passwords_allowed(self.pool(), account).await?
+        {
             let app_password = sqlx::query_scalar!(
                 "UPDATE account_app_passwords SET last_used_at = now() WHERE account_id = $1 AND hash = $2 RETURNING id",
                 account,
@@ -389,15 +415,15 @@ impl Identity {
     pub async fn app_token_login(&self, token: &str) -> Result<AppLogin> {
         let hash = secret::lookup_hash(token).to_vec();
         let row = sqlx::query!(
-            r#"SELECT k.account_id, k.auth_request_id, p.project_id AS "project?", $2 = ANY(k.scopes) AS "data!"
+            r#"SELECT k.account_id, k.auth_request_id, k.session_id, p.project_id AS "project?", $2 = ANY(k.scopes) AS "data!"
                FROM access_tokens k
                JOIN applications p ON p.id = k.application_id
                JOIN accounts a ON a.id = k.account_id
                JOIN tenants t ON t.id = a.tenant_id
-               LEFT JOIN sessions s ON s.id = k.session_id
+               LEFT JOIN live_sessions s ON s.id = k.session_id
                WHERE k.token_hash = $1 AND k.expires_at > now() AND k.scopes && ARRAY[$2, $3]
                  AND p.active AND a.active AND t.active
-                 AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
+                 AND (k.session_id IS NULL OR s.ends_at > now())"#,
             &hash,
             DATA_SCOPE,
             TASKS_SCOPE,
@@ -406,6 +432,9 @@ impl Identity {
         .await?
         .ok_or(IdentityError::InvalidCredentials)?;
         crate::recognised::mark();
+        if let Some(session) = row.session_id {
+            self.note_session_use(session).await?;
+        }
         Ok(AppLogin {
             account: self.account_info(row.account_id).await?,
             tasks_only: !row.data,
@@ -430,10 +459,10 @@ impl Identity {
                JOIN applications p ON p.id = k.application_id
                JOIN accounts a ON a.id = k.account_id
                JOIN tenants t ON t.id = a.tenant_id
-               LEFT JOIN sessions s ON s.id = k.session_id
+               LEFT JOIN live_sessions s ON s.id = k.session_id
                WHERE k.token_hash = $1 AND k.expires_at > now() AND $2 = ANY(k.scopes)
                  AND p.active AND a.active AND t.active
-                 AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))
+                 AND (k.session_id IS NULL OR s.ends_at > now())
                  AND EXISTS (SELECT 1 FROM account_services v
                              WHERE v.account_id = a.id AND v.service = 'mail' AND v.state = 'on')
                  AND NOT 'mail' = ANY(t.services_off)"#,

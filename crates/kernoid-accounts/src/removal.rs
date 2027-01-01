@@ -258,6 +258,7 @@ pub(crate) async fn clear_tenant(connection: &mut PgConnection, tenant: Uuid) ->
         // Its settings.
         "DELETE FROM tenant_modules WHERE tenant_id = $1",
         "DELETE FROM tenant_service_policies WHERE tenant_id = $1",
+        "DELETE FROM policies WHERE tenant_id = $1",
         "DELETE FROM tenant_recovery_keys WHERE tenant_id = $1",
         "DELETE FROM notify_preferences WHERE scope = 'tenant' AND scope_id = ($1::uuid)::text",
         // Last: until here they said whose the names were.

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.mfa_required OR EXISTS (\n                   SELECT 1 FROM policies\n                   WHERE instance_id = t.instance_id AND (tenant_id IS NULL OR tenant_id = t.id) AND place_id IS NULL\n                     AND policy = 'login.second_factor' AND value = 'true'::jsonb) AS \"required!\"\n               FROM tenants t WHERE t.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "required!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "39cb3483d1cb9f7fe7bb84eb5298dbeba81c5cb978002eabbb5b1c5a8d8741fa"
+}

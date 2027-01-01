@@ -151,6 +151,7 @@ IMPLEMENTS = {
         "kernoid-access",
     ],
     "0026": [],
+    "0027": ["kernoid-core", "kernoid-store", "kernoid-accounts", "kernoid-files", "kernoid-mail", "kernoid-server"],
 }
 
 

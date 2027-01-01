@@ -160,10 +160,15 @@ fn email_view(raw: &[u8], index: usize) -> Option<String> {
         let data = kernoid_codec::base64::STANDARD.encode(&bytes);
         Some(format!("data:{}/{};base64,{data}", kind.ctype(), kind.subtype()?))
     };
+    Some(safe_page(&html, &mut image))
+}
+
+/// HTML that others wrote, written anew to be shown: links by way of [`LEAVE`], pictures as `image` gives them.
+pub fn safe_page(html: &str, image: &mut dyn FnMut(&str) -> Option<String>) -> String {
     let mut link = |address: &str| {
         Some(format!("{LEAVE}{}", kernoid_codec::percent::encode(address, &kernoid_codec::percent::FORM)))
     };
-    Some(format!("<meta charset=\"utf-8\">{}", to_safe_html(&html, &mut link, &mut image)))
+    format!("<meta charset=\"utf-8\">{}", to_safe_html(html, &mut link, image))
 }
 
 /// A blob to send, as it is read: from byte `start` to `end` (exclusive) of `size`.

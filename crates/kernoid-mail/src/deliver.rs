@@ -5,7 +5,9 @@
 use std::collections::{BTreeSet, HashMap};
 
 use bytes::Bytes;
+use kernoid_core::policy::kernoid::names;
 use kernoid_mime::header::{is_called, without_fields};
+use kernoid_store::policies::Policies;
 use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -408,6 +410,12 @@ impl Mail {
         // What the script sends on goes into the queue before the message counts as delivered – it may be the only
         // place it goes to. When the delivery is tried again, what was sent on already is not sent again.
         for send in &outcome.sends {
+            // Passed on outside the tenant only where that is allowed (KPR 0027, 5.4); otherwise it stays here.
+            if !send.vacation && !self.may_forward(account, &send.to).await? {
+                tracing::info!(%account, "mail is not passed on outside the tenant here; keeping it");
+                outcome.targets.push((Target::Keep, Vec::new()));
+                continue;
+            }
             let redirect = message_id.as_deref().map(|id| delivery_key(id, Some(&send.to.to_lowercase())));
             match self.script_send(account, &raw, delivery, send, redirect).await {
                 Ok(()) => {}
@@ -469,6 +477,23 @@ impl Mail {
         let imported =
             self.import(account, arrival.raw, email, arrival.encrypted_summary, None, key.as_deref()).await?;
         Ok(imported.map_or(Delivered::Duplicate, Delivered::Stored))
+    }
+
+    /// Whether mail of the account may be passed on to `address`: one of its tenant's own domains, or any where
+    /// `mail.forwarding` allows it.
+    async fn may_forward(&self, account: Uuid, address: &str) -> Result<bool> {
+        if Policies::of_store(&self.pool, account).await?.is(names::MAIL_FORWARDING) {
+            return Ok(true);
+        }
+        let domain = address.rsplit_once('@').map(|(_, domain)| domain.to_lowercase()).unwrap_or_default();
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM tenant_domains d JOIN accounts a ON a.tenant_id = d.tenant_id
+                              WHERE a.id = $1 AND d.domain = $2 AND d.verified) AS "own!""#,
+            account,
+            domain,
+        )
+        .fetch_one(&self.pool)
+        .await?)
     }
 
     /// Queues what a script sends (KPR 0002, 10.6): a redirect with the original sender rewritten by SRS into an

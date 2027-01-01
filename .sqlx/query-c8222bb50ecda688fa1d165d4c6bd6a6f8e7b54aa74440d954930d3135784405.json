@@ -1,0 +1,69 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT a.id AS \"id!\", a.tenant_id AS \"tenant!\",\n                  EXISTS (SELECT 1 FROM account_passwords WHERE account_id = a.id) AS \"password!\",\n                  EXISTS (SELECT 1 FROM account_passkeys WHERE account_id = a.id) AS \"passkey!\",\n                  EXISTS (SELECT 1 FROM account_links l JOIN identity_providers i ON i.id = l.idp_id AND i.active\n                          WHERE l.account_id = a.id) AS \"provider!\",\n                  EXISTS (SELECT 1 FROM credential_links WHERE account_id = a.id) AS \"credential!\"\n           FROM (SELECT principal_kind, principal_id FROM role_assignments WHERE tenant_id = $2 AND role = 'tenant_admin'\n                 UNION ALL\n                 SELECT principal_kind, principal_id FROM instance_role_assignments\n                 WHERE $2::uuid IS NULL AND instance_id = $1 AND role = 'instance_admin') r\n           JOIN accounts a ON a.active AND a.kind = 'person'\n            AND ((r.principal_kind = 'account' AND a.id = r.principal_id)\n              OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m\n                      WHERE m.group_id = r.principal_id AND m.account_id = a.id)))\n           JOIN tenants t ON t.id = a.tenant_id AND t.active AND t.instance_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "password!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "passkey!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "provider!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "credential!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c8222bb50ecda688fa1d165d4c6bd6a6f8e7b54aa74440d954930d3135784405"
+}

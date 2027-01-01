@@ -398,7 +398,7 @@ async fn a_link_s_password_is_not_guessed_by_many_at_once(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    let rights = LinkRights { read: true, add: false };
+    let rights = LinkRights::default();
     let (link, _) = identity.add_file_link(alice, node, rights, None, Some(PASSWORD), WHO).await.unwrap();
     // The right one takes the count away.
     assert!(matches!(identity.unlock_file_link(link, "wrong").await, Err(IdentityError::InvalidCredentials)));

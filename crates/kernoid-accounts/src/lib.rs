@@ -44,10 +44,12 @@ pub mod login;
 pub mod mfa;
 pub mod notify;
 pub mod openpgp;
+pub mod overview;
 pub mod page;
 pub mod passkey;
 mod password;
 pub mod password_link;
+pub mod policies;
 pub mod project;
 pub mod provisioning;
 pub mod quota;
@@ -69,7 +71,7 @@ pub mod webhooks;
 pub use address::{Address, InvalidAddress};
 pub use dns::{DnsResolver, TxtLookup, system_resolver};
 pub use domain::{DomainName, InvalidDomain};
-pub use password::{MAX_BYTES as PASSWORD_MAX_BYTES, MIN_CHARS as PASSWORD_MIN_CHARS};
+pub use password::{MAX_BYTES as PASSWORD_MAX_BYTES, MIN_CHARS as PASSWORD_MIN_CHARS, refuse_leaked};
 
 use jiff::Timestamp;
 use kernoid_crypt::secret;
@@ -143,6 +145,14 @@ pub enum IdentityError {
     Changed,
     #[error("{0}")]
     Refused(String),
+    /// A policy of the administration does not allow it (KPR 0027).
+    #[error("{message}")]
+    Policy {
+        policy: String,
+        /// The level that says so; none: the default.
+        origin: Option<kernoid_core::policy::Level>,
+        message: String,
+    },
     #[error("verification failed: {0}")]
     Verification(String),
     /// The error is about one member of the request (KPR 0024, 4), named as the REST API names it, with `/` between
@@ -961,10 +971,17 @@ impl Identity {
 
     /// Whether the tenant requires a second factor.
     pub async fn tenant_requires_mfa(&self, tenant: Uuid) -> Result<bool> {
-        sqlx::query_scalar!("SELECT mfa_required FROM tenants WHERE id = $1", tenant)
-            .fetch_optional(self.pool())
-            .await?
-            .ok_or(IdentityError::NotFound("the tenant"))
+        sqlx::query_scalar!(
+            r#"SELECT t.mfa_required OR EXISTS (
+                   SELECT 1 FROM policies
+                   WHERE instance_id = t.instance_id AND (tenant_id IS NULL OR tenant_id = t.id) AND place_id IS NULL
+                     AND policy = 'login.second_factor' AND value = 'true'::jsonb) AS "required!"
+               FROM tenants t WHERE t.id = $1"#,
+            tenant,
+        )
+        .fetch_optional(self.pool())
+        .await?
+        .ok_or(IdentityError::NotFound("the tenant"))
     }
 
     /// Whether the tenant has switched `module` on.
@@ -983,12 +1000,19 @@ impl Identity {
 /// See [`Identity::mfa_status`].
 pub(crate) async fn mfa_status(pool: &PgPool, account: Uuid) -> sqlx::Result<Option<MfaStatus>> {
     let row = sqlx::query!(
-        r#"SELECT t.mfa_required, t.mfa_grace_days,
-                  greatest(t.mfa_required_since, a.created_at) + make_interval(days => t.mfa_grace_days)
-                      AS "grace_until?",
+        r#"SELECT t.mfa_required OR p.since IS NOT NULL AS "mfa_required!", t.mfa_grace_days,
+                  greatest(least(CASE WHEN t.mfa_required THEN t.mfa_required_since END, p.since), a.created_at)
+                      + make_interval(days => t.mfa_grace_days) AS "grace_until?",
                   (EXISTS (SELECT 1 FROM account_totp WHERE account_id = a.id AND confirmed_at IS NOT NULL)
                    OR EXISTS (SELECT 1 FROM account_passkeys WHERE account_id = a.id)) AS "has_factor!"
-           FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1"#,
+           FROM accounts a JOIN tenants t ON t.id = a.tenant_id
+           -- The policy login.second_factor (KPR 0027, 5.3): whoever asks for one, the operator or the tenant.
+           LEFT JOIN LATERAL (
+               SELECT min(set_at) AS since FROM policies
+               WHERE instance_id = t.instance_id AND (tenant_id IS NULL OR tenant_id = t.id) AND place_id IS NULL
+                 AND policy = 'login.second_factor' AND value = 'true'::jsonb
+           ) p ON true
+           WHERE a.id = $1"#,
         account,
     )
     .fetch_optional(pool)

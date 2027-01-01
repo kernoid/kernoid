@@ -18,6 +18,7 @@ pub mod holder;
 pub mod housekeeping;
 mod locks;
 mod node;
+mod policy;
 pub mod scan;
 mod vault;
 
@@ -59,6 +60,14 @@ pub enum FilesError {
     Held,
     #[error("the file is larger than {limit} bytes")]
     TooLarge { limit: u64 },
+    /// A policy of the administration does not let the store take it (KPR 0027, 5.2).
+    #[error("{message}")]
+    Policy {
+        policy: &'static str,
+        /// The level that says so; none: the default.
+        origin: Option<kernoid_core::policy::Level>,
+        message: String,
+    },
     /// A WebDAV lock of someone else holds the node (HTTP 423).
     #[error("the node is locked")]
     Locked,

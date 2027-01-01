@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM policy_declarations\n                   WHERE ($1::uuid IS NULL OR instance_id = $1 OR instance_id IS NULL)\n                     AND program = $2 AND project_id IS DISTINCT FROM $3) AS \"others!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "others!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f76dcc7eda529a97f6464cd6b71b83cc5f992c42945424b17a7662bd65171e0b"
+}

@@ -4,6 +4,7 @@
 
 #[macro_use]
 pub(crate) mod out;
+mod policies;
 
 mod account;
 mod app;
@@ -103,6 +104,8 @@ kernoid_runtime::commands! {
         Privacy(privacy::PrivacyCommand),
         /// How much a tenant and its accounts may send, and accounts whose sending is stopped (KPR 0021).
         Limits(limits::LimitsCommand),
+        /// What an administration allows: links, files, uploads, logins (KPR 0027).
+        Policies(policies::PoliciesCommand),
         /// The queue of jobs and its schedules (KPR 0018): what the worker does, and what failed.
         Jobs(jobs::JobsCommand),
         /// Webhooks: services outside that hear of the administration (KPR 0024, 3).
@@ -187,6 +190,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: Command) -> error::Result
         Command::Relay(command) => relay::run(config, command).await,
         Command::Privacy(command) => privacy::run(config, command).await,
         Command::Limits(command) => limits::run(config, command).await,
+        Command::Policies(command) => policies::run(config, command).await,
         Command::Jobs(command) => jobs::run(config, command).await,
         Command::Webhooks(command) => webhooks::run(config, command).await,
         Command::ScimTarget(command) => scim_target::run(config, command).await,

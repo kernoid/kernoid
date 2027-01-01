@@ -1,0 +1,109 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.owner_id, a.tenant_id, l.created_at, l.expires_at, l.password_hash IS NOT NULL AS \"password!\",\n                      l.may_read, l.may_add, l.may_download\n               FROM file_links l JOIN accounts a ON a.id = l.owner_id JOIN tenants t ON t.id = a.tenant_id\n               WHERE t.instance_id = $1 AND ($2::uuid IS NULL OR a.tenant_id = $2) AND ($3::uuid IS NULL OR a.id = $3)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "owner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "password!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "may_read",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "may_read"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "may_add",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "may_add"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "may_download",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "may_download"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      null,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ba6145a3a6d7162c73b1d90af62259d53ed2cab4e4119a61a856a28eb3ffac4d"
+}

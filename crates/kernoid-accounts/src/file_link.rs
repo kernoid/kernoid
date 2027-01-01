@@ -13,6 +13,12 @@ use kernoid_crypt::secret::{self, lookup_hash};
 use kernoid_store::events::{InlineFuture, inline};
 use uuid::Uuid;
 
+use kernoid_core::policy::{
+    kernoid::names,
+    links::{Closed, Link, Open, origin},
+};
+use kernoid_store::policies::Policies;
+
 use crate::{Identity, IdentityError, Result, account::AccountEvent};
 
 /// How long a link opened with its password stays open.
@@ -26,12 +32,14 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkRights {
     pub read: bool,
+    /// Save what can be read; without it, files a browser shows are shown and others are not sent.
+    pub download: bool,
     pub add: bool,
 }
 
 impl Default for LinkRights {
     fn default() -> Self {
-        Self { read: true, add: false }
+        Self { read: true, download: true, add: false }
     }
 }
 
@@ -45,6 +53,21 @@ pub struct FileLinkInfo {
     pub rights: LinkRights,
     pub created_by: String,
     pub created_at: Timestamp,
+    /// What it lets people do now, by the policies in force – or why it is closed.
+    pub now: std::result::Result<Open, Closed>,
+}
+
+impl FileLinkInfo {
+    fn link(&self) -> Link {
+        Link {
+            created: self.created_at.as_second(),
+            expires: self.expires_at.map(Timestamp::as_second),
+            password: self.password,
+            read: self.rights.read,
+            download: self.rights.download,
+            add: self.rights.add,
+        }
+    }
 }
 
 /// What came in through one link since its last notice, for whoever is told: the link's maker, or the store's owner.
@@ -61,13 +84,16 @@ pub struct LinkArrivals {
 }
 
 /// A link that is valid now: where it leads, and whether it needs its password.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OpenLink {
     pub id: Uuid,
     pub owner: Uuid,
     pub node: Uuid,
     pub needs_password: bool,
+    /// What it lets people do by the policies in force now.
     pub rights: LinkRights,
+    /// What holds for the store it leads into.
+    pub policies: Policies,
 }
 
 impl Identity {
@@ -95,6 +121,25 @@ impl Identity {
         if rights.add && node_type != "directory" {
             return Err(IdentityError::Refused("files can be added through a link to a directory only".into()));
         }
+        let policies = Policies::of_store(self.pool(), owner).await?;
+        let now = Timestamp::now();
+        let wanted = Link {
+            created: now.as_second(),
+            expires: expires_at.map(Timestamp::as_second),
+            password: password.is_some(),
+            read: rights.read,
+            download: rights.download,
+            add: rights.add,
+        };
+        let admitted = policies.links().admit(wanted).map_err(|closed| IdentityError::Policy {
+            policy: closed.policy().unwrap_or(names::LINKS_ALLOWED).to_owned(),
+            origin: origin(closed, |policy| policies.get(policy)),
+            message: closed.to_string(),
+        })?;
+        let expires_at = match expires_at {
+            None => admitted.expires.and_then(|expires| Timestamp::from_second(expires).ok()),
+            given => given,
+        };
         let password_hash = match password {
             Some(password) => {
                 let password = zeroize::Zeroizing::new(password.to_owned());
@@ -117,8 +162,8 @@ impl Identity {
                 crate::account::project(connection, events).await?;
                 sqlx::query!(
                     "INSERT INTO file_links (id, owner_id, node_id, token_hash, password_hash, expires_at, created_by,
-                                             created_at, may_read, may_add)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9)",
+                                             created_at, may_read, may_add, may_download)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9, $10)",
                     id,
                     owner,
                     node,
@@ -128,6 +173,7 @@ impl Identity {
                     who,
                     rights.read,
                     rights.add,
+                    rights.download,
                 )
                 .execute(&mut *connection)
                 .await?;
@@ -150,6 +196,7 @@ impl Identity {
                         password: has_password,
                         read: rights.read,
                         add: rights.add,
+                        download: rights.download,
                     }])
                 },
                 store,
@@ -173,14 +220,16 @@ impl Identity {
     pub async fn file_links(&self, owner: Uuid, node: Option<Uuid>) -> Result<Vec<FileLinkInfo>> {
         let rows = sqlx::query!(
             "SELECT id, node_id, expires_at, password_hash IS NOT NULL AS \"password!\", created_by, created_at,
-                    may_read, may_add
+                    may_read, may_add, may_download
              FROM file_links WHERE owner_id = $1 AND ($2::uuid IS NULL OR node_id = $2) ORDER BY created_at",
             owner,
             node,
         )
         .fetch_all(self.pool())
         .await?;
-        Ok(rows
+        let rules = Policies::of_store(self.pool(), owner).await?.links();
+        let now = Timestamp::now().as_second();
+        let mut links: Vec<FileLinkInfo> = rows
             .into_iter()
             .map(|row| FileLinkInfo {
                 id: row.id,
@@ -188,17 +237,29 @@ impl Identity {
                 node: row.node_id,
                 expires_at: row.expires_at.map(|t| t.to_jiff()),
                 password: row.password,
-                rights: LinkRights { read: row.may_read, add: row.may_add },
+                rights: LinkRights { read: row.may_read, download: row.may_download, add: row.may_add },
                 created_by: row.created_by,
                 created_at: row.created_at.to_jiff(),
+                now: Err(Closed::Ended),
             })
-            .collect())
+            .collect();
+        for link in &mut links {
+            link.now = rules.open(&link.link(), now);
+        }
+        Ok(links)
     }
 
-    /// The link of `token` at `instance`, if it has not expired and its owner and tenant are active.
+    /// The rules of links into `owner`'s files, for who makes one.
+    pub async fn link_policies(&self, owner: Uuid) -> Result<Policies> {
+        Ok(Policies::of_store(self.pool(), owner).await?)
+    }
+
+    /// The link of `token` at `instance`, if it has not expired, its owner and tenant are active and the policies in
+    /// force now let it open (KPR 0027, 5.1) – whatever they were when it was made.
     pub async fn open_file_link(&self, instance: Uuid, token: &str) -> Result<Option<OpenLink>> {
         let row = sqlx::query!(
-            "SELECT l.id, l.owner_id, l.node_id, l.password_hash IS NOT NULL AS \"needs_password!\", l.may_read, l.may_add
+            "SELECT l.id, l.owner_id, l.node_id, l.password_hash IS NOT NULL AS \"needs_password!\", l.may_read, l.may_add,
+                    l.may_download, l.created_at, l.expires_at
              FROM file_links l
              JOIN accounts a ON a.id = l.owner_id
              JOIN tenants t ON t.id = a.tenant_id
@@ -209,12 +270,24 @@ impl Identity {
         )
         .fetch_optional(self.pool())
         .await?;
-        Ok(row.map(|row| OpenLink {
+        let Some(row) = row else { return Ok(None) };
+        let policies = Policies::of_store(self.pool(), row.owner_id).await?;
+        let link = Link {
+            created: row.created_at.to_jiff().as_second(),
+            expires: row.expires_at.map(|expires| expires.to_jiff().as_second()),
+            password: row.needs_password,
+            read: row.may_read,
+            download: row.may_download,
+            add: row.may_add,
+        };
+        let Ok(open) = policies.links().open(&link, Timestamp::now().as_second()) else { return Ok(None) };
+        Ok(Some(OpenLink {
             id: row.id,
             owner: row.owner_id,
             node: row.node_id,
             needs_password: row.needs_password,
-            rights: LinkRights { read: row.may_read, add: row.may_add },
+            rights: LinkRights { read: open.read, download: open.download, add: open.add },
+            policies,
         }))
     }
 

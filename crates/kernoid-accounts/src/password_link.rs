@@ -29,7 +29,6 @@ use uuid::Uuid;
 use crate::{
     Identity, IdentityError, Result,
     account::{Account, AccountEvent, AccountInfo, Keep, address_error, existing, project, with_login},
-    password,
     role::Admin,
     throttle::{Outcome, address_key, name_key},
     token::{self, Token},
@@ -286,7 +285,8 @@ impl Identity {
         self.settle(attempt, if matches!(found, Ok(None)) { Outcome::Failed } else { Outcome::Undecided }).await?;
         let account = found?.ok_or(IdentityError::InvalidCode)?;
         let new = zeroize::Zeroizing::new(new.to_owned());
-        let password = crate::account::blocking(move || password::hash(&new)).await?;
+        let rules = self.password_rules_of(account).await?;
+        let password = crate::account::blocking(move || rules.hash(&new)).await?;
         self.store_password(account, password, Some(hash), None, Keep::default(), CREATOR).await?;
         self.account(account).await
     }

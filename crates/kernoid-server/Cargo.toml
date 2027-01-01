@@ -41,6 +41,7 @@ jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 # DER and X.509: the end of ACME's certificates.
 kernoid-codec = { version = "0.13.3", path = "../../kit/codec", features = ["base64", "percent", "qr", "x509"] }
+kernoid-core = { version = "0.13.3", path = "../../kit/core", features = ["policy"] }
 kernoid-crypt = { version = "0.13.3", path = "../../kit/crypt", default-features = false, features = ["ece", "jose", "openpgp", "pki", "webhook"] }
 kernoid-config = { version = "0.13.3", path = "../kernoid-config" }
 kernoid-runtime = { version = "0.13.3", path = "../../kit/runtime", features = ["read", "serve"] }
@@ -130,6 +131,10 @@ required-features = ["data", "relay"]
 
 [[test]]
 name = "privacy"
+required-features = ["data"]
+
+[[test]]
+name = "policies"
 required-features = ["data"]
 
 [[test]]

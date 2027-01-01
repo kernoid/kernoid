@@ -342,8 +342,8 @@ pub(crate) async fn issue(
 pub(crate) async fn session_lives(connection: &mut sqlx::PgConnection, session: Uuid) -> Result<()> {
     let lives = sqlx::query_scalar!(
         r#"SELECT EXISTS (
-               SELECT 1 FROM sessions s JOIN accounts a ON a.id = s.account_id JOIN tenants t ON t.id = s.tenant_id
-               WHERE s.id = $1 AND s.terminated_at IS NULL AND s.expires_at > now() AND a.active AND t.active
+               SELECT 1 FROM live_sessions s JOIN accounts a ON a.id = s.account_id JOIN tenants t ON t.id = s.tenant_id
+               WHERE s.id = $1 AND s.ends_at > now() AND a.active AND t.active
            ) AS "lives!""#,
         session,
     )
@@ -960,6 +960,10 @@ impl Oidc {
         require_consent(&mut tx, &client, grant.account, &grant.scopes).await?;
         let refresh_token = issue(&mut tx, instance, &client, &grant, &access_token).await?;
         tx.commit().await.map_err(store)?;
+        // A program that goes on with a session uses it (KPR 0027, 5.3).
+        if let (false, Some(session)) = (grant.offline, grant.session) {
+            self.identity.note_session_use(session).await?;
+        }
         self.respond(instance, client.id, &grant, access_token, refresh_token).await
     }
 
@@ -978,12 +982,12 @@ impl Oidc {
         let found = sqlx::query!(
             r#"SELECT r.used_at, r.expires_at > now() AS "fresh!", r.family, r.instance_id, r.application_id,
                       r.account_id, r.session_id, r.scopes, r.offline, r.auth_time, r.checks,
-                      s.expires_at AS "session_expires?",
-                      (a.active AND t.active AND (r.offline OR (s.terminated_at IS NULL AND s.expires_at > now())))
+                      s.ends_at AS "session_expires?",
+                      (a.active AND t.active AND (r.offline OR s.ends_at > now()))
                           IS TRUE AS "alive!",
                       a.tenant_id
                FROM refresh_tokens r
-               LEFT JOIN sessions s ON s.id = r.session_id
+               LEFT JOIN live_sessions s ON s.id = r.session_id
                JOIN accounts a ON a.id = r.account_id
                JOIN tenants t ON t.id = a.tenant_id
                WHERE r.token_hash = $1"#,
@@ -1235,9 +1239,9 @@ impl Oidc {
                FROM access_tokens k
                JOIN accounts a ON a.id = k.account_id
                JOIN tenants t ON t.id = a.tenant_id
-               LEFT JOIN sessions s ON s.id = k.session_id
+               LEFT JOIN live_sessions s ON s.id = k.session_id
                WHERE k.token_hash = $1 AND k.instance_id = $2 AND k.expires_at > now() AND a.active AND t.active
-                 AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
+                 AND (k.session_id IS NULL OR s.ends_at > now())"#,
             &lookup_hash(token)[..],
             instance.id,
         )
@@ -1254,10 +1258,10 @@ impl Oidc {
                        FROM refresh_tokens r
                        JOIN accounts a ON a.id = r.account_id
                        JOIN tenants t ON t.id = a.tenant_id
-                       LEFT JOIN sessions s ON s.id = r.session_id
+                       LEFT JOIN live_sessions s ON s.id = r.session_id
                        WHERE r.token_hash = $1 AND r.instance_id = $2 AND r.used_at IS NULL AND r.expires_at > now()
                          AND a.active AND t.active
-                         AND (r.offline OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
+                         AND (r.offline OR s.ends_at > now())"#,
                     &lookup_hash(token)[..],
                     instance.id,
                 )
@@ -1413,10 +1417,10 @@ impl Oidc {
                JOIN applications p ON p.id = k.application_id
                JOIN accounts a ON a.id = k.account_id
                JOIN tenants t ON t.id = a.tenant_id
-               LEFT JOIN sessions s ON s.id = k.session_id
+               LEFT JOIN live_sessions s ON s.id = k.session_id
                WHERE k.token_hash = $1 AND k.instance_id = $2 AND k.expires_at > now() AND a.active AND t.active
                  AND p.active
-                 AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
+                 AND (k.session_id IS NULL OR s.ends_at > now())"#,
             &lookup_hash(access_token)[..],
             instance.id,
         )

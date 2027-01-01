@@ -266,6 +266,20 @@ How much tenants and accounts may send ([Limits]({{ '/administration/' | relativ
 | `kernoid limits blocks <TENANT>` | the accounts that may not send for now, and why |
 | `kernoid limits block <ACCOUNT> [--until <TIME>]`, `unblock <ACCOUNT>` | stops an account's sending; lifts a block, whatever set it |
 
+## Rules
+
+What people may do, level by level ([Rules]({{ '/administration/' | relative_url }}#rules)). `<OF>` is the id of an instance or a tenant;
+`--place store:<ID>` or `space:<ID>` names one file store or space of the tenant.
+
+| Command | Does |
+|---|---|
+| `kernoid policies list <OF> [--place <PLACE>]` | each rule: its name, what is set here, what holds, the level it comes from |
+| `kernoid policies set <OF> [--place <PLACE>] <NAME> <VALUE>` | sets a rule: `true`, `false`, a number, `none` for no bound, a word, or words separated by commas |
+| `kernoid policies remove <OF> [--place <PLACE>] <NAME>` | takes a setting back: what holds above holds |
+| `kernoid policies preview <OF> [--place <PLACE>] <NAME> <VALUE>` | what it would mean, and for how many links |
+| `kernoid policies links <TENANT>` | every public link of the tenant, and whether it opens |
+| `kernoid policies security <TENANT>` | what could be stronger, and who has a role |
+
 ## Mail
 
 | Command | Effect |

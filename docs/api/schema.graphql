@@ -104,6 +104,16 @@ type AccountServiceList {
 	next: String
 }
 
+type AdministratorSummary {
+	account: String!
+	displayName: String!
+	"""
+	Those through a group, too.
+	"""
+	roles: [String!]!
+	secondFactor: Boolean!
+}
+
 type AppLogin {
 	id: String!
 	application: String!
@@ -1004,6 +1014,14 @@ type DriveList {
 	Ask with it as `cursor` for the objects after these; null: there are none.
 	"""
 	next: String
+}
+
+"""
+What holds for a program, with the policy's name.
+"""
+type EffectivePolicy {
+	name: String!
+	effective: PolicyValue!
 }
 
 type EndToEndPolicy {
@@ -2340,6 +2358,24 @@ type MutationRoot {
 	"""
 	unblockSending(account: String!): Boolean!
 	"""
+	Sets a policy for the tenant or a place of it (needs `policies.manage`), with `wholeInstance` for every tenant
+	(needs `instance.manage`); `value` null is a value, no bound.
+	"""
+	setPolicy(name: String!, value: JSON, wholeInstance: Boolean! = false, place: String): Boolean!
+	"""
+	Takes a setting back: what holds above holds (needs what setting it needs).
+	"""
+	removePolicy(name: String!, wholeInstance: Boolean! = false, place: String): Boolean!
+	"""
+	Removes a link for good, whoever made it (needs `policies.manage`).
+	"""
+	removeTenantLink(id: String!): Boolean!
+	"""
+	Declares the policies of a program, in place of those it declared before (a service account's token with the
+	project role `policies`), as `PUT /v1/policies/declarations` takes them.
+	"""
+	declarePolicies(program: String!, policies: [JSON!]!): Boolean!
+	"""
 	Starts a presentation for a purpose; keep `secret`.
 	"""
 	startPresentation(purpose: String!, sameDevice: Boolean! = false, redirect: String, dcApi: Boolean! = false): StartedPresentation!
@@ -2683,6 +2719,88 @@ type Permissions {
 	E.g. `directory.read`, `groups.manage`, `instance.read`.
 	"""
 	permissions: [String!]!
+}
+
+"""
+A policy, and how it stands at one level.
+"""
+type Policy {
+	"""
+	`links.max_days`.
+	"""
+	name: String!
+	"""
+	The program that declared it; null: kernoid.
+	"""
+	program: String
+	"""
+	What its values are: `type` – `allowed`, `required`, `at_most`, `at_least`, `one_of`, `blocked`, `only` – with
+	`unit`, `least` and `most`, or `words`.
+	"""
+	kind: JSON!
+	default: JSON!
+	"""
+	Where it can be set: `operator`, `tenant`, `place`.
+	"""
+	levels: [String!]!
+	"""
+	What it is called, by language; `en` is always there.
+	"""
+	title: JSON!
+	"""
+	What it does and what it does not, by language.
+	"""
+	about: JSON!
+	"""
+	Whether this level set it.
+	"""
+	set: Boolean!
+	"""
+	What this level set; null also where that is no bound.
+	"""
+	value: JSON!
+	"""
+	What holds above this level, and bounds it.
+	"""
+	above: PolicyValue!
+	"""
+	What holds here.
+	"""
+	effective: PolicyValue!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type PolicyList {
+	items: [Policy!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+What a change would mean.
+"""
+type PolicyPreview {
+	before: PolicyValue!
+	after: PolicyValue!
+	"""
+	What becomes of the links there are; null where the policy is not about links.
+	"""
+	links: TouchedLinks
+}
+
+"""
+A value that holds, and who made it so.
+"""
+type PolicyValue {
+	value: JSON!
+	"""
+	`operator`, `tenant` or `place`: the level that made it as strict as it is; null: the default.
+	"""
+	origin: String
 }
 
 type PresentationResult {
@@ -3591,6 +3709,33 @@ type QueryRoot {
 	"""
 	sendingBlock(account: String!): SendingBlock!
 	"""
+	What the tenant allows – or a place of it, `store:<id>` or `space:<id>` (needs `directory.read`); with
+	`wholeInstance` what the operator allows in every tenant (needs `instance.read`).
+	"""
+	policies(wholeInstance: Boolean! = false, place: String, limit: Int, cursor: String): PolicyList!
+	"""
+	One policy, as it stands there.
+	"""
+	policy(name: String!, wholeInstance: Boolean! = false, place: String): Policy!
+	"""
+	What a setting would mean, without making it: what would hold, and how many links it would touch. With
+	`takeBack`, what taking the setting back would mean.
+	"""
+	policyPreview(name: String!, value: JSON, takeBack: Boolean! = false, wholeInstance: Boolean! = false, place: String): PolicyPreview!
+	"""
+	Every link into the files of the tenant's people and drives, and whether it opens (needs `directory.read`).
+	"""
+	tenantLinks(limit: Int, cursor: String): TenantLinkList!
+	"""
+	What could be stronger in the tenant, and who has a role there (needs `directory.read`).
+	"""
+	tenantSecurity: SecurityOverview!
+	"""
+	What holds in a tenant or a place of it, for a program (a service account's token with the project role
+	`policies`).
+	"""
+	effectivePolicies(tenant: String!, place: String): [EffectivePolicy!]!
+	"""
 	The purposes of the instance's tenants that log in with a credential.
 	"""
 	credentialLogins: [LoginPurpose!]!
@@ -4476,6 +4621,36 @@ type SecondFactors {
 }
 
 """
+Something that could be stronger.
+"""
+type SecurityHint {
+	"""
+	`admins_without_factor`, `one_administrator`, `factor_not_required`, `links_without_end`,
+	`links_without_password`, `app_passwords`, `unused_accounts` or `forwarding_allowed`.
+	"""
+	kind: String!
+	"""
+	How many people, links or passwords it is about.
+	"""
+	count: Int!
+	"""
+	The policy that changes it, where there is one.
+	"""
+	policy: String
+}
+
+"""
+How safe the tenant's settings are.
+"""
+type SecurityOverview {
+	hints: [SecurityHint!]!
+	"""
+	Who has a role in the tenant, and so may do more than others.
+	"""
+	administrators: [AdministratorSummary!]!
+}
+
+"""
 An account that may not send.
 """
 type SendingBlock {
@@ -4727,6 +4902,60 @@ type TenantDomainList {
 	next: String
 }
 
+"""
+A link into the files of the tenant.
+"""
+type TenantLink {
+	id: String!
+	"""
+	The account or drive whose files it leads into.
+	"""
+	owner: String!
+	ownerName: String!
+	drive: Boolean!
+	"""
+	It opens a directory, not a file.
+	"""
+	directory: Boolean!
+	"""
+	The name of what it opens – only in a drive; what people call their own files is not told.
+	"""
+	name: String
+	mayRead: Boolean!
+	mayDownload: Boolean!
+	mayAdd: Boolean!
+	password: Boolean!
+	"""
+	As it was made.
+	"""
+	expiresAt: DateTime
+	createdBy: String!
+	createdAt: DateTime!
+	"""
+	Whether it opens by the policies in force.
+	"""
+	open: Boolean!
+	"""
+	Until when it does.
+	"""
+	endsAt: DateTime
+	"""
+	The policy that closes it; null also where it ended as it was made to.
+	"""
+	closedBy: String
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type TenantLinkList {
+	items: [TenantLink!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type TenantModule {
 	name: String!
 	"""
@@ -4806,6 +5035,28 @@ type TotpSetup {
 	The URI as a QR code: an SVG image as a `data:` URL.
 	"""
 	qrCode: String!
+}
+
+"""
+How many links a change touches.
+"""
+type TouchedLinks {
+	"""
+	Open now, and closed then.
+	"""
+	closed: Int!
+	"""
+	End earlier.
+	"""
+	shortened: Int!
+	"""
+	Let people do less.
+	"""
+	narrowed: Int!
+	"""
+	Closed now, and open then.
+	"""
+	opened: Int!
 }
 
 type Version {

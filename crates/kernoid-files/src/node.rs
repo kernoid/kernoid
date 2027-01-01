@@ -13,6 +13,7 @@ use crate::{
     changes::{Change, record, record_all},
     content::{self, Content, ContentInfo, Readable, Released},
     holder::KIND,
+    policy::{self, Taken},
 };
 
 /// Most levels of the tree (`maxFileNodeDepth`): a top-level node is at depth 0, the deepest at 63.
@@ -88,6 +89,15 @@ pub struct NodeInfo {
 }
 
 impl NodeInfo {
+    /// The file as [`policy::check`] looks at it – its size only where it came now; nothing for a directory.
+    fn taken(&self, arrived: bool) -> Option<Taken<'_>> {
+        (self.node_type == NodeType::File).then(|| Taken {
+            name: &self.name,
+            media_type: self.media_type.as_deref().unwrap_or_default(),
+            size: self.size.filter(|_| arrived),
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn directory_for_tests(id: Uuid, parent: Option<Uuid>, name: &str) -> Self {
         let now = Timestamp::now();
@@ -1137,6 +1147,7 @@ impl Files {
         }
         record(&mut tx, account, modseq, id, Change::Created).await?;
         let node = load_one(&mut tx, account, id).await?;
+        policy::check(&mut *tx, account, node.taken(true).as_slice()).await?;
         tx.commit().await?;
         Ok(Written { node, destroyed })
     }
@@ -1200,6 +1211,7 @@ impl Files {
         {
             let destroyed = self.move_into(&mut tx, &mut locked, access, &node, &target).await?;
             let node = load_one(&mut tx, account, target.id).await?;
+            policy::check(&mut *tx, account, node.taken(true).as_slice()).await?;
             tx.commit().await?;
             return Ok(Written { node, destroyed });
         }
@@ -1313,7 +1325,12 @@ impl Files {
             shared_anew(&mut tx, account, modseq, id, &above).await?;
         }
         record(&mut tx, account, modseq, id, Change::Updated).await?;
+        let before = node;
         let node = load_one(&mut tx, account, id).await?;
+        // What is only moved within its store is here already; what goes into the trash gets a name there by itself.
+        if new_content.is_some() || node.media_type != before.media_type || (node.name != before.name && !to_trash) {
+            policy::check(&mut *tx, account, node.taken(new_content.is_some()).as_slice()).await?;
+        }
         tx.commit().await?;
         Ok(Written { node, destroyed })
     }

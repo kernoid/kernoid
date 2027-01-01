@@ -14,12 +14,19 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jiff::Timestamp;
-use kernoid_accounts::file_link::OpenLink;
+use kernoid_accounts::file_link::{LinkRights, OpenLink};
+use kernoid_core::{
+    media::{MediaType, Shown},
+    policy::kernoid::HIDE,
+};
 use kernoid_files::{FileAccess, Files, NewNode, NodeInfo, NodeType, OnExists, Rights, SetOptions, View};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{AppState, CurrentInstance, Problem, jmap::byte_range};
+use crate::{
+    AppState, CurrentInstance, Problem,
+    jmap::{Way, active_content, byte_range, file_response, way},
+};
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -44,6 +51,8 @@ pub(crate) struct LinkNodeView {
     size: Option<u64>,
     media_type: Option<String>,
     modified: Timestamp,
+    /// A browser shows it in place (`inline=1`).
+    shown: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -51,8 +60,10 @@ pub(crate) struct LinkNodeView {
 pub(crate) struct LinkView {
     /// What the link names.
     node: LinkNodeView,
-    /// Its contents can be seen and downloaded.
+    /// Its contents can be seen.
     may_read: bool,
+    /// They can be saved, too; otherwise only what a browser shows is sent.
+    may_download: bool,
     /// Files can be added to it (a directory).
     may_add: bool,
 }
@@ -153,7 +164,21 @@ fn node_view(node: &NodeInfo, link: &OpenLink) -> LinkNodeView {
         size: node.size,
         media_type: node.media_type.clone(),
         modified: node.modified,
+        shown: way(
+            true,
+            &MediaType::read(node.media_type.as_deref().unwrap_or_default()),
+            &active_content(&link.policies),
+        ) != Way::Saved
+            && node.node_type == NodeType::File,
     }
+}
+
+/// Whether people with the link do not get this file: one that can carry programs, where these are hidden
+/// (KPR 0027, 5.2).
+fn hidden(node: &NodeInfo, link: &OpenLink) -> bool {
+    node.node_type == NodeType::File
+        && MediaType::read(node.media_type.as_deref().unwrap_or_default()).shown() == Shown::Active
+        && active_content(&link.policies) == HIDE
 }
 
 /// What a link opens (KPR 0005, 11.3).
@@ -173,11 +198,12 @@ pub(crate) async fn link(
         Err(response) => return *response,
     };
     match within(&view, &link, link.node) {
-        Some(node) => {
-            Json(LinkView { node: node_view(node, &link), may_read: link.rights.read, may_add: link.rights.add })
-                .into_response()
+        Some(node) if !hidden(node, &link) => {
+            let LinkRights { read, download, add } = link.rights;
+            let view = LinkView { node: node_view(node, &link), may_read: read, may_download: download, may_add: add };
+            Json(view).into_response()
         }
-        None => not_found(),
+        _ => not_found(),
     }
 }
 
@@ -234,8 +260,10 @@ pub(crate) async fn nodes(
         Some(directory) if directory.node_type == NodeType::Directory && link.rights.read => {}
         _ => return not_found(),
     }
-    let mut children: Vec<&NodeInfo> =
-        view.nodes().filter(|node| node.parent == Some(parent) && view.readable(node.id)).collect();
+    let mut children: Vec<&NodeInfo> = view
+        .nodes()
+        .filter(|node| node.parent == Some(parent) && view.readable(node.id) && !hidden(node, &link))
+        .collect();
     children.sort_by(|a, b| {
         (a.node_type != NodeType::Directory, a.name.to_lowercase())
             .cmp(&(b.node_type != NodeType::Directory, b.name.to_lowercase()))
@@ -248,6 +276,7 @@ pub(crate) async fn nodes(
     (status = 200, description = "the content", content_type = "application/octet-stream", body = Vec<u8>),
     (status = 206, description = "the range asked for", content_type = "application/octet-stream", body = Vec<u8>),
     (status = 401, description = "the link has a password: unlock it first", body = PasswordRequired),
+    (status = 403, description = "the link does not let people save files, and a browser does not show this one", body = Problem),
     (status = 404, description = "no such link or file", body = Problem),
 ))]
 pub(crate) async fn download(
@@ -263,12 +292,22 @@ pub(crate) async fn download(
     };
     let Some(node) = Uuid::parse_str(&node).ok().and_then(|id| within(&view, &link, id)) else { return not_found() };
     let Some(content) = node.content else { return not_found() };
+    if hidden(node, &link) {
+        return not_found();
+    }
     let name = node.name.clone();
     let readable = match files.readable(&view.access, content).await {
         Ok(readable) => readable,
         Err(_) => return not_found(),
     };
-    let range = byte_range(&headers);
+    // Where nothing may be saved, what a browser shows is shown, whatever was asked for.
+    let inline = query.inline.as_deref() == Some("1") || !link.rights.download;
+    let way = way(inline, &MediaType::read(&readable.info.media_type), &active_content(&link.policies));
+    if way == Way::Saved && !link.rights.download {
+        return Problem::new(StatusCode::FORBIDDEN).detail("this link lets people look, not save").into_response();
+    }
+    // A page is written from the whole.
+    let range = byte_range(&headers).filter(|_| way != Way::Page);
     let size = readable.info.size;
     if range.is_some_and(|(start, _)| start >= size && size > 0) {
         let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
@@ -291,17 +330,9 @@ pub(crate) async fn download(
         kind: Some(readable.info.media_type.clone()),
         content: Box::pin(files.read(&readable.content, start, end)),
     };
-    let mut response = crate::jmap::download_response(download, range.is_some()).await;
+    let mut response = file_response(download, range.is_some(), way, &name).await;
     if !response.status().is_success() {
         return response;
-    }
-    let ascii: String = name.chars().filter(|c| c.is_ascii_graphic() && *c != '"' && *c != '\\').collect();
-    let encoded = kernoid_codec::percent::encode(name, &kernoid_codec::percent::FORM);
-    let disposition = crate::jmap::disposition(query.inline.as_deref(), &readable.info.media_type);
-    if let Ok(value) =
-        HeaderValue::from_str(&format!("{disposition}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"))
-    {
-        response.headers_mut().insert(header::CONTENT_DISPOSITION, value);
     }
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
     response

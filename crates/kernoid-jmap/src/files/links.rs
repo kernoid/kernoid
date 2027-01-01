@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! kernoid's `FileLink/get` and `FileLink/set` (KPR 0005, 11.3): links to nodes, for people without an account.
 
+use jiff::Timestamp;
 use kernoid_accounts::{Identity, IdentityError, file_link::LinkRights};
+use kernoid_core::policy::links::Closed;
 use kernoid_files::{Rights, View};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -18,7 +20,8 @@ impl Context<'_> {
     }
 
     /// The links to nodes the caller may share – all of them, those of `nodeId`, or those of `ids`. Tokens are shown
-    /// only when a link is made.
+    /// only when a link is made. `rules` says what the administration allows links here (KPR 0027, 5.1), for whoever
+    /// makes one.
     pub async fn file_link_get(&self, args: Object) -> MethodResult {
         let (owner, files, access) = self.file_store(&args).await?;
         let node = match args.get("nodeId") {
@@ -26,7 +29,9 @@ impl Context<'_> {
             _ => None,
         };
         let view = files.view(access).await?;
-        let mut links = self.links()?.file_links(owner, node).await.map_err(MethodError::server_fail)?;
+        let identity = self.links()?;
+        let rules = identity.link_policies(owner).await.map_err(MethodError::server_fail)?.links();
+        let mut links = identity.file_links(owner, node).await.map_err(MethodError::server_fail)?;
         links.retain(|link| view.rights(link.node).contains(Rights::SHARE));
         let found = self.get(&args)?.choose(
             &links,
@@ -39,14 +44,30 @@ impl Context<'_> {
                     "hasPassword": link.password,
                     "mayRead": link.rights.read,
                     "mayAdd": link.rights.add,
+                    "mayDownload": link.rights.download,
                     "created": utc(link.created_at),
+                    // By the rules in force (KPR 0027, 5.1): whether it opens, and until when.
+                    "open": link.now.is_ok(),
+                    "closedBy": link.now.err().and_then(Closed::policy),
+                    "ends": link.now.ok().and_then(|now| now.expires).map_or(Value::Null, |ends| {
+                        Timestamp::from_second(ends).map_or(Value::Null, utc)
+                    }),
                 })
             },
         );
-        found.stateless("FileLink/get", owner)
+        let rules = json!({
+            "allowed": rules.allowed, "expiryRequired": rules.expiry_required, "maxDays": rules.max_days,
+            "passwordRequired": rules.password_required, "mayDownload": rules.download, "mayAdd": rules.drop_box,
+        });
+        found.stateless("FileLink/get", owner).map(|mut answers| {
+            for (_, answer) in &mut answers {
+                answer["rules"] = rules.clone();
+            }
+            answers
+        })
     }
 
-    /// Makes links (`nodeId`, `mayRead`, `mayAdd`, `expires`, `password`) to nodes the caller may share – never letting
+    /// Makes links (`nodeId`, `mayRead`, `mayDownload`, `mayAdd`, `expires`, `password`) to nodes the caller may share – never letting
     /// people do more than the caller may – each created link answers its `id` and its `token`, shown this once – and
     /// destroys them. Links are not updated.
     pub async fn file_link_set(&mut self, args: Object) -> MethodResult {
@@ -87,7 +108,7 @@ impl Context<'_> {
         object: &Object,
         who: &str,
     ) -> Result<Value, SetError> {
-        SetError::only(object, &["nodeId", "mayRead", "mayAdd", "expires", "password"])?;
+        SetError::only(object, &["nodeId", "mayRead", "mayDownload", "mayAdd", "expires", "password"])?;
         let node = object
             .get("nodeId")
             .and_then(Value::as_str)
@@ -101,7 +122,12 @@ impl Context<'_> {
             Some(Value::Bool(value)) => Ok(*value),
             Some(_) => Err(SetError::invalid(format!("{name} is a boolean"))),
         };
-        let rights = LinkRights { read: flag("mayRead", true)?, add: flag("mayAdd", false)? };
+        // Who does not say gets what the rules allow.
+        let download = match object.get("mayDownload") {
+            None => identity.link_policies(owner).await.map_err(|error| SetError::internal(&error))?.links().download,
+            Some(_) => flag("mayDownload", true)?,
+        };
+        let rights = LinkRights { read: flag("mayRead", true)?, download, add: flag("mayAdd", false)? };
         if rights.read && !view.rights(node).contains(Rights::READ) {
             return Err(SetError::forbidden("a link that reads needs mayRead"));
         }
@@ -123,6 +149,7 @@ impl Context<'_> {
             identity.add_file_link(owner, node, rights, expires, password, who).await.map_err(|error| match error {
                 IdentityError::NotFound(_) => SetError::invalid("nodeId names a node"),
                 IdentityError::Refused(reason) => SetError::invalid(reason),
+                IdentityError::Policy { policy, origin, message } => SetError::policy(&policy, origin, &message),
                 other => SetError::internal(&other),
             })?;
         Ok(json!({ "id": id.to_string(), "token": token }))

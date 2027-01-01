@@ -4,7 +4,7 @@
 //! for the other tests; the database is the test's own, without kernoid's migrations – the program migrates.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -23,6 +23,7 @@ use kernoid_accounts::{
     session::ClientMeta,
 };
 use kernoid_config::Config;
+use kernoid_core::policy::{Declaration, Kind, Level};
 use kernoid_platform::notify::{
     NewContent, NewNotice, Texts,
     policy::{Cadence, KindSpec, Urgency},
@@ -231,6 +232,66 @@ async fn a_program_has_its_brand_and_its_own_root(pool: PgPool) {
     // kernoid's own notices say whose they are.
     let kinds = kernoid.notify().unwrap().kinds(None).await.unwrap();
     assert!(!kinds.is_empty() && kinds.iter().all(|kind| kind.program_name == "Music"), "{kinds:?}");
+    shutdown.cancel();
+}
+
+/// A program's own policy: in the administration beside kernoid's, asked for in the process, and the other
+/// administrators hear of a change (KPR 0027, 3 and 7).
+#[sqlx::test(migrations = false)]
+async fn a_program_has_policies_of_its_own(pool: PgPool) {
+    let (config, _) = config(&pool, "").await;
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let text = |text: &str| BTreeMap::from([("en".to_owned(), text.to_owned())]);
+    let public = Declaration {
+        name: "scores.public".into(),
+        kind: Kind::Allowed,
+        default: json!(true),
+        levels: BTreeSet::from([Level::Operator, Level::Tenant]),
+        title: text("Public scores"),
+        about: text("People may show a score to everybody."),
+    };
+    // Under another name than its own, or kernoid's, it does not start.
+    let strange = Program::new().without_personal_data().policies("links", vec![public.clone()]);
+    assert!(Embedded::start_with(config.clone(), strange, shutdown.clone()).await.is_err());
+    let program = Program::new().without_personal_data().policies("scores", vec![public.clone()]);
+    let kernoid = Embedded::start_with(config, program, shutdown.clone()).await.unwrap();
+    let identity = &kernoid.state().identity;
+    let domain = |name: &str| DomainName::parse(name).unwrap();
+    let instance = identity.add_instance("Music", &domain(HOST), "test").await.unwrap();
+    let tenant = identity.add_tenant(instance, "School", "test").await.unwrap();
+    identity.add_tenant_domain(instance, tenant, &domain("school.example"), "test").await.unwrap();
+    identity.trust_tenant_domain(instance, tenant, &domain("school.example"), "test").await.unwrap();
+    let app = kernoid.router(Router::new());
+    let mut tokens = Vec::new();
+    for name in ["ada", "ben"] {
+        let address = format!("{name}@school.example");
+        let account = identity.add_account(tenant, &Address::parse(&address).unwrap(), name, "test").await.unwrap();
+        identity.set_password(account, "correct horse battery staple", "test").await.unwrap();
+        identity.grant_role(tenant, Principal::Account(account), &Role::tenant_admin(), "test").await.unwrap();
+        let client = ClientMeta::default();
+        let session = identity.create_session(instance, &address, "correct horse battery staple", None, &client).await;
+        tokens.push(session.unwrap().token);
+    }
+    let call = async |token: &str, method: &str, path: &str, body: String| {
+        let request = Request::builder().method(method).uri(path).header("host", HOST);
+        let request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        send(&app, request.header(header::CONTENT_TYPE, "application/json").body(Body::from(body)).unwrap()).await
+    };
+
+    assert!(kernoid.policies().at(tenant, None).await.unwrap().of(&public).value.flag());
+    let mut changes = kernoid.policies().changes();
+    let value = json!({ "value": false }).to_string();
+    let (status, body) = call(&tokens[0], "PUT", "/v1/tenant/policies/scores.public", value).await;
+    assert!(status.is_success(), "{status} {body}");
+    let heard = async { while changes.recv().await.unwrap() != tenant {} };
+    tokio::time::timeout(Duration::from_secs(10), heard).await.expect("the program hears of it");
+    let now = kernoid.policies().at(tenant, None).await.unwrap().of(&public);
+    assert_eq!((now.value.flag(), now.origin), (false, Some(Level::Tenant)));
+
+    let inbox = async |token: &str| call(token, "GET", "/v1/account/notifications", String::new()).await.1;
+    let (own, other) = (inbox(&tokens[0]).await, inbox(&tokens[1]).await);
+    assert!(other.contains("Public scores"), "{other}");
+    assert!(!own.contains("Public scores"), "who changed it knows: {own}");
     shutdown.cancel();
 }
 

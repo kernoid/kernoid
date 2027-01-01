@@ -198,6 +198,8 @@ fn public(event_type: &str) -> Option<(&'static str, &'static [Related])> {
         | "tenant.recovery_key_set"
         | "tenant.limit_set"
         | "tenant.limit_removed"
+        | "tenant.policy_set"
+        | "tenant.policy_removed"
         | "tenant.sending_blocked"
         | "tenant.sending_unblocked"
         | "tenant.webhook_set"
@@ -214,7 +216,9 @@ fn public(event_type: &str) -> Option<(&'static str, &'static [Related])> {
         | "instance.registration_tenant_set"
         | "instance.webhook_set"
         | "instance.webhook_removed"
-        | "instance.webhook_secret_changed" => plain("instance.changed"),
+        | "instance.webhook_secret_changed"
+        | "instance.policy_set"
+        | "instance.policy_removed" => plain("instance.changed"),
         _ => None,
     }
 }

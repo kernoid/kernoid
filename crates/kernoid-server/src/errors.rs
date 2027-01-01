@@ -9,6 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kernoid_accounts::IdentityError;
+use kernoid_core::policy::Level;
 use kernoid_passport::OidcError;
 use kernoid_platform::limits::LimitError;
 
@@ -23,6 +24,8 @@ pub(crate) enum Code {
     ConsentRequired,
     ConfirmationRequired,
     Forbidden,
+    /// A policy of the administration does not allow it (KPR 0027).
+    Policy,
     /// The right login, but to an account or tenant that is deactivated.
     Deactivated,
     NotFound,
@@ -62,6 +65,7 @@ impl Code {
             Self::ConsentRequired => (StatusCode::FORBIDDEN, "CONSENT_REQUIRED", "consent-required"),
             Self::ConfirmationRequired => (StatusCode::FORBIDDEN, "CONFIRMATION_REQUIRED", "confirmation-required"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "FORBIDDEN", "forbidden"),
+            Self::Policy => (StatusCode::FORBIDDEN, "POLICY", "policy"),
             Self::Deactivated => (StatusCode::FORBIDDEN, "FORBIDDEN", "account-deactivated"),
             Self::OwnErasureOff => (StatusCode::FORBIDDEN, "FORBIDDEN", "own-erasure-off"),
             Self::NotFound => (StatusCode::NOT_FOUND, "NOT_FOUND", "not-found"),
@@ -95,6 +99,8 @@ pub(crate) struct Failure {
     pub permission: Option<String>,
     /// The service that is off.
     pub service: Option<&'static str>,
+    /// The policy that does not allow it, and the level that says so.
+    pub policy: Option<(String, Option<Level>)>,
 }
 
 impl Failure {
@@ -103,7 +109,16 @@ impl Failure {
     }
 
     fn silent(code: Code) -> Self {
-        Self { code, detail: None, retry_after: None, bearer: false, member: None, permission: None, service: None }
+        Self {
+            code,
+            detail: None,
+            retry_after: None,
+            bearer: false,
+            member: None,
+            permission: None,
+            service: None,
+            policy: None,
+        }
     }
 
     /// Says which member of the request is at fault, if nothing did yet.
@@ -142,7 +157,7 @@ impl Failure {
     pub fn graphql(self) -> async_graphql::Error {
         let (_, code, _) = self.code.meaning();
         let kind = format!("urn:kernoid:problem:{}", self.kind());
-        let Self { retry_after, member, permission, service, detail, .. } = self;
+        let Self { retry_after, member, permission, service, policy, detail, .. } = self;
         let detail = detail.unwrap_or_else(|| "unavailable".into());
         async_graphql::Error::new(detail.clone()).extend_with(|_, extensions| {
             extensions.set("code", code);
@@ -163,6 +178,10 @@ impl Failure {
             }
             if let Some(service) = service {
                 extensions.set("service", service);
+            }
+            if let Some((policy, origin)) = policy {
+                extensions.set("policy", policy);
+                extensions.set("origin", origin.map(Level::as_str));
             }
             if let Some(seconds) = retry_after {
                 extensions.set("retryAfter", seconds);
@@ -206,6 +225,9 @@ impl IntoResponse for Failure {
         problem.detail = self.detail;
         problem.permission = self.permission;
         problem.service = self.service.map(str::to_owned);
+        if let Some((policy, origin)) = self.policy {
+            problem = problem.policy(policy, origin);
+        }
         let mut response = problem.into_response();
         if let Some(seconds) = self.retry_after {
             response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(seconds));
@@ -248,6 +270,7 @@ impl From<IdentityError> for Failure {
             IdentityError::Forbidden(_) | IdentityError::MissingScope(_) | IdentityError::SessionRequired => {
                 Code::Forbidden
             }
+            IdentityError::Policy { .. } => Code::Policy,
             IdentityError::TooManyAttempts { .. } => Code::TooManyAttempts,
             IdentityError::NotFound(_) => Code::NotFound,
             IdentityError::Exists(_) | IdentityError::DomainTaken(_) | IdentityError::AddressTaken(_) => Code::Conflict,
@@ -267,8 +290,12 @@ impl From<IdentityError> for Failure {
             IdentityError::Forbidden(permission) => Some(permission.to_string()),
             _ => None,
         };
+        let policy = match &error {
+            IdentityError::Policy { policy, origin, .. } => Some((policy.clone(), *origin)),
+            _ => None,
+        };
         let bearer = matches!(error, IdentityError::InvalidSession);
-        Self { retry_after, bearer, permission, ..Self::new(code, error.to_string()) }
+        Self { retry_after, bearer, permission, policy, ..Self::new(code, error.to_string()) }
     }
 }
 

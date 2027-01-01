@@ -121,7 +121,7 @@ A **link** opens a file, or a folder with all below it, to anyone who has it –
 account. A link to a folder may also let people **add files** to it, or only that: a **drop box**, where they put
 files in without seeing what is there. Whoever may share something may make links to it: in the web app (Link, "People
 can"), or with kernoid's JMAP extension `https://kernoid.dev/jmap/file-links` (`FileLink/get`, `FileLink/set` with
-`nodeId`, `mayRead`, `mayAdd`, `expires` and `password`); a link that adds needs the right to add to the folder.
+`nodeId`, `mayRead`, `mayDownload`, `mayAdd`, `expires` and `password`); a link that adds needs the right to add to the folder.
 
 - A link may expire and may have a **password**. The address is shown once, when the link is made – kernoid keeps
   only a hash of it –, and goes to `https://<instance domain>/app/link.html#<token>` (the session's
@@ -134,6 +134,10 @@ can"), or with kernoid's JMAP extension `https://kernoid.dev/jmap/file-links` (`
   comes in belongs to the owner and counts against the owner's quota; set an expiry or a password on a link that adds.
   Whoever made the link gets an email naming what came in, once nothing more has come for two minutes.
 - Removing the link, or the file or folder, ends it at once; so does deactivating the owner or the tenant.
+- A link may let people **only view**: files a browser shows are shown, others are not sent. What is shown can still be kept.
+- What links may do is bounded by the administration's [rules]({{ '/administration/' | relative_url }}#rules) – when a link is
+  made and each time it is opened. `FileLink/get` says what holds (`rules`), and of a link whether it is `open`, when it `ends`
+  and which rule it is `closedBy`.
 - Every link is in the audit log of its owner (`account.file_link_added`, `account.file_link_removed`).
 
 ## Versions

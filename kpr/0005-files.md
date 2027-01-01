@@ -366,15 +366,18 @@ reading, for adding files to a directory, or both.
 
 - **Who:** whoever has `mayShare` on the node makes and removes links, through the JMAP extension
   `https://kernoid.dev/jmap/file-links`: `FileLink/get` (all, those of a `nodeId`, or `ids`) and `FileLink/set`
-  (create with `nodeId`, `mayRead`, `mayAdd`, `expires` and `password`, all but `nodeId` optional; destroy). There is
+  (create with `nodeId`, `mayRead`, `mayDownload`, `mayAdd`, `expires` and `password`, all but `nodeId` optional; destroy). There is
   no update: a changed link is a new one. The capability names where links open (`urlTemplate`,
   `https://<instance>/app/link.html#{token}`).
-- **Rights:** `mayRead` (default true) – see, list and download; `mayAdd` (default false) – add files, to a directory
+- **Rules:** what the administration allows links – whether there are any, their end, their password, saving, adding –
+  is KPR 0027, 5.1; it holds when a link is made and each time it is opened.
+- **Rights:** `mayRead` (default true) – see and list; `mayDownload` (default: as far as the rules allow) – save what
+  is seen; `mayAdd` (default false) – add files, to a directory
   only. At least one MUST be true. A link never allows more than its maker may: reading needs `mayRead` on
   the node, adding `mayAddChildren` on the directory. A link that adds without reading is a **drop box**: people add files without seeing what is there, not
   even what they added.
 - **Events:** making and removing a link are `account.file_link_added` (link id, node, expiry, whether it has a
-  password, `read`, `add`; an event without the last two is read-only) and `account.file_link_removed` on the owning
+  password, `read`, `download`, `add`; an event without the last three reads and saves) and `account.file_link_removed` on the owning
   account. The **token** (256 random bits) is shown once, in the answer to `FileLink/set`; `file_links` keeps its
   SHA-256 and the password's Argon2id hash, written in the transaction of the event, never in it.
 - **Opening:** `GET /v1/links/{token}` names what the link opens, `…/nodes` lists a directory within it,

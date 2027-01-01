@@ -7,6 +7,9 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+Upgrading needs nothing but `kernoid migrate`, as always, and the new version. Nothing is stricter by itself, but for new passwords:
+those that are easy to guess are refused (`passwords.refuse_guessable`; the installation can switch it off).
+
 **Before programs on `kernoid-spaces` are updated:** if a device of a space ever had a wrong clock, entries can **seem to be missing
 afterwards, those of other members too**. Earlier versions went along with a time far ahead and dated everything after it the
 same way. Such entries are no longer shown until that time has come. Nothing is deleted. A program has to say
@@ -15,6 +18,21 @@ Update all devices of a space: an earlier version goes along with false times as
 
 ### Added
 
+- **Rules for what people may do**, set for the installation, a tenant, and one team folder, account or space – each level
+  only ever stricter than the one above ([Rules](https://kernoid.dev/administration/#rules), KPR 0027): public links
+  (whether there are any, end, longest duration, password, saving, adding), files that can carry programs (HTML, SVG), the
+  largest upload and blocked file types, ways to log in and second factor, the longest login and logout when idle,
+  passwords, app passwords, and mail scripts that pass mail on outside. In the administration, REST, GraphQL and
+  `kernoid policies`; they hold on every way in, and for links that are already there.
+- **Security in the administration:** what could be stronger, who has which role, and every public link of the tenant, to
+  remove them. Before a rule about links is saved, it says how many links it touches.
+- **Links only to look at** (`mayDownload` of `FileLink/set`): what a browser shows is shown, the rest is not sent.
+- **Rules of programs:** a program declares its own, and asks for those in force, in the process
+  (`embedded::Program::policies`, `Embedded::policies`) or over HTTP (`/v1/policies/…`, project role `policies`).
+  `kernoid_core::policy` and `kernoid_core::media` (feature `policy`) are the calculation and the list of files a browser may show.
+- **Leaked passwords** are refused where `login.leaked_passwords` names a file of their hashes; nobody else is asked.
+- The SDKs for TypeScript and Flutter name the rule that refused something (`Problem.policy`).
+- The days a tenant gives for setting up a second factor can be changed in the administration.
 - **Backups on NixOS** (`services.kernoid.backup`), for a server with its database and the objects in a folder on the
   same machine: both every night, encrypted to another machine with restic, the main key to a place of its own, and
   `kernoid-restore` for the way back ([how to](https://kernoid.dev/nixos/#backup-and-the-way-back)).
@@ -30,6 +48,8 @@ Update all devices of a space: an earlier version goes along with false times as
 
 ### Changed
 
+- **Breaking: `kernoid_client::files::create_link`** takes a `NewLink`; `FileLink` says more (`may_download`, `open`, `closed_by`, `ends`).
+- New passwords that are the person's name or address, a short piece repeated or a plain sequence are refused.
 - **Breaking: `Streams::log`** (`kernoid-spaces`) gives a `StreamLog`: `shown`, and apart from it `held_back`, the events dated too far
   ahead. Where a program took the log, it now takes `log(…)?.shown`, or `log(…)?.all()` if it has to have everything – and
   decides what to say of the rest. A program that writes events itself (`write_events`) takes `seq` and `prev` from the new

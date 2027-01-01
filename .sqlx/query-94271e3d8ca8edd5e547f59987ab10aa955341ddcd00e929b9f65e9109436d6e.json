@@ -1,0 +1,128 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.login_id, k.account_id, r.application_id, p.name, k.scopes, r.user_agent, r.created_at,\n                  k.created_at AS last_used_at, k.expires_at\n           FROM refresh_tokens k\n           JOIN auth_requests r ON r.id = k.family\n           JOIN applications p ON p.id = r.application_id\n           JOIN accounts a ON a.id = k.account_id\n           LEFT JOIN live_sessions s ON s.id = k.session_id\n           WHERE k.used_at IS NULL AND k.expires_at > now()\n             AND (k.offline OR s.ends_at > now())\n             AND ($1::uuid IS NULL OR k.instance_id = $1)\n             AND ($2::uuid IS NULL OR a.tenant_id = $2)\n             AND ($3::uuid IS NULL OR k.account_id = $3)\n             AND ($4::uuid IS NULL OR r.application_id = $4)\n             AND ($5::uuid IS NULL OR r.login_id = $5)\n           ORDER BY r.created_at DESC, r.login_id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "login_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "login_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refresh_tokens",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "application_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "application_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "scopes",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "refresh_tokens",
+            "name": "scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "user_agent",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "user_agent"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "refresh_tokens",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "refresh_tokens",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "94271e3d8ca8edd5e547f59987ab10aa955341ddcd00e929b9f65e9109436d6e"
+}

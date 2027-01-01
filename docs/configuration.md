@@ -123,6 +123,7 @@ instance administrator). Its accounts then do not see it; what they keep there s
 | `mail.changes_kept_days` | `30` | how long the journal of mail changes is kept; a client away longer (JMAP, IMAP) loads the mailbox anew – the journals of calendars, contacts and files as well |
 | `files.max_file_size` | `10737418240` | largest file accepted, in bytes (10 GiB); content streams to object storage in parts |
 | `files.versions_kept` | `10` | earlier contents kept per file |
+| `login.leaked_passwords` | – | a file of leaked passwords; a new password in it is refused. SHA-1 hashes in hex, one a line, sorted, each maybe followed by `:` and a count. It is read on this machine; nobody else is asked |
 | `limits.mail_per_account` | `2000` | recipients an account sends mail to in a day (UTC); this and the other `limits`: `0` for no limit, see [Limits]({{ '/administration/' | relative_url }}#limits) |
 | `limits.mail_per_tenant` | `0` | the same for all accounts of a tenant together |
 | `limits.refused_recipients` | `50` | recipients refused for good in an hour, after which the account's sending is blocked – for an hour, doubling up to a day |

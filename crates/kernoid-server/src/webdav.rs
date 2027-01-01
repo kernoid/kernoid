@@ -30,7 +30,10 @@ use kernoid_files::{
 use kernoid_jmap::Caller;
 use uuid::Uuid;
 
-use crate::{AppState, Problem, jmap::DataCaller};
+use crate::{
+    AppState, Problem,
+    jmap::{DataCaller, policy_problem},
+};
 
 const BASE: &str = "/webdav/";
 /// Largest XML body of PROPFIND, PROPPATCH and LOCK.
@@ -99,6 +102,9 @@ impl IntoResponse for Failure {
                 FilesError::Locked => StatusCode::LOCKED,
                 error @ (FilesError::Held | FilesError::HoldsVault) => {
                     return Problem::new(StatusCode::FORBIDDEN).detail(error.to_string()).into_response();
+                }
+                FilesError::Policy { policy, origin, message } => {
+                    return policy_problem(policy, origin, message).into_response();
                 }
                 // Malware is forbidden content, as WebDAV servers commonly answer; a scanner away is a pause.
                 FilesError::Refused(kernoid_store::scan::Refused::Infected(name)) => {

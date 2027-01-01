@@ -4,6 +4,14 @@
 //! an app password, or the password of an account that needs no second factor. The protocol itself is
 //! `kernoid-jmap`'s.
 
+use kernoid_core::{
+    media::{MediaType, Shown},
+    policy::{
+        Level,
+        kernoid::{DOWNLOAD, SHOW, names},
+    },
+};
+use kernoid_store::policies::Policies;
 use std::{convert::Infallible, time::Duration};
 
 use axum::{
@@ -27,7 +35,7 @@ use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{AppState, Client, Problem, instance::of_request, jmap_watch::Watcher, media_type::MediaType};
+use crate::{AppState, Client, Problem, instance::of_request, jmap_watch::Watcher};
 
 /// The JMAP of this installation; absent where kernoid handles no mail and no files.
 #[allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
@@ -376,11 +384,107 @@ const DOWNLOAD_POLICY: &str = "sandbox; default-src 'none'; img-src 'self' data:
 /// The PDF viewers of browsers are plugins: `default-src 'none'` (and so `object-src`) would block them.
 const PDF_POLICY: &str = "frame-ancestors 'self'";
 
-/// How a download may be shown where it was asked to be (`inline=1`): in place if it is of one of the types of images,
-/// sounds, videos, PDF or plain text in `media_type.rs`. A page – HTML, SVG, other XML – is only saved: whoever wrote it
-/// does not show pages at this server's address. An `<img>` shows an SVG either way.
-pub(crate) fn disposition(inline: Option<&str>, kind: &str) -> &'static str {
-    if inline == Some("1") && MediaType::read(kind).shown() { "inline" } else { "attachment" }
+/// The policy `files.active_content` in force.
+pub(crate) fn active_content(policies: &Policies) -> String {
+    policies.get(names::FILES_ACTIVE_CONTENT).value.word().to_owned()
+}
+
+/// How a file is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Way {
+    /// The browser shows it in place.
+    Shown,
+    /// HTML written anew, as a page.
+    Page,
+    /// A document that can carry programs, as plain text.
+    Text,
+    /// The browser saves it.
+    Saved,
+}
+
+/// How a file of type `kind` is sent where it was asked to be shown (`inline`): in place if it is of one of
+/// the types browsers show (`kernoid_core::media`). What can carry programs – HTML, SVG, other XML – is never sent as it is to be shown:
+/// whoever wrote it does not show pages at this server's address. `active` is the policy `files.active_content` in
+/// force where the file lies (KPR 0027, 5.2). An `<img>` shows an SVG either way.
+pub(crate) fn way(inline: bool, kind: &MediaType, active: &str) -> Way {
+    match kind.shown() {
+        _ if !inline => Way::Saved,
+        Shown::AsIs => Way::Shown,
+        Shown::Active if active == SHOW => {
+            if kind.is_html() {
+                Way::Page
+            } else {
+                Way::Text
+            }
+        }
+        Shown::Active | Shown::Saved => Way::Saved,
+    }
+}
+
+/// The largest HTML file written anew to be shown; a larger one is saved.
+const MAX_PAGE: u64 = 4 * 1024 * 1024;
+
+/// A file sent as `way` says, with its name.
+pub(crate) async fn file_response(
+    mut download: kernoid_jmap::Download,
+    ranged: bool,
+    way: Way,
+    name: &str,
+) -> Response {
+    let ascii: String = name.chars().filter(|c| c.is_ascii_graphic() && *c != '"' && *c != '\\').collect();
+    let encoded = kernoid_codec::percent::encode(name, &kernoid_codec::percent::FORM);
+    let way = if way == Way::Page && download.size > MAX_PAGE { Way::Saved } else { way };
+    let mut response = match way {
+        Way::Page => match whole(download).await {
+            Ok(html) => page(kernoid_jmap::safe_page(&html, &mut |_| None)),
+            Err(response) => return response,
+        },
+        _ => {
+            if way == Way::Text {
+                download.kind = Some("text/plain; charset=utf-8".into());
+            }
+            download_response(download, ranged).await
+        }
+    };
+    if !response.status().is_success() {
+        return response;
+    }
+    let disposition = if way == Way::Saved { "attachment" } else { "inline" };
+    // Only printable ASCII in the quoted name, so that it cannot break the header.
+    let value = format!("{disposition}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}");
+    if let Ok(value) = HeaderValue::from_str(&value) {
+        response.headers_mut().insert(header::CONTENT_DISPOSITION, value);
+    }
+    response
+}
+
+/// The text of a whole file.
+async fn whole(download: kernoid_jmap::Download) -> Result<String, Response> {
+    let mut content = download.content;
+    let mut bytes = Vec::new();
+    while let Some(piece) = content.next().await {
+        match piece {
+            Ok(piece) => bytes.extend_from_slice(&piece),
+            Err(error) => {
+                tracing::error!(%error, "a file could not be read");
+                let problem = Problem::new(StatusCode::INTERNAL_SERVER_ERROR);
+                return Err(problem.detail("the content could not be read").into_response());
+            }
+        }
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// A page of HTML written anew, in the sandbox of [`VIEW_POLICY`].
+fn page(html: String) -> Response {
+    let mut response = html.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(VIEW_POLICY));
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    response
 }
 
 /// An email shown as its sender laid it out (`/jmap/view`): its own styles, embedded images – nothing else. No scripts,
@@ -401,16 +505,7 @@ pub(crate) async fn view(
         Err(response) => return response,
     };
     match jmap.email_view(&caller, &account, &blob).await {
-        Ok(html) => {
-            let mut response = html.into_response();
-            let headers = response.headers_mut();
-            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
-            headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(VIEW_POLICY));
-            headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-            headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
-            response
-        }
+        Ok(html) => page(html),
         Err(error) => blob_problem(error),
     }
 }
@@ -442,10 +537,12 @@ pub(crate) async fn download_response(download: kernoid_jmap::Download, ranged: 
     response.headers_mut().insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     let kind = MediaType::read(download.kind.as_deref().unwrap_or_default());
     // Whoever asks may say more; without a word a browser would show a page opened by its address.
-    if !kind.shown() {
+    if kind.shown() != Shown::AsIs {
         response.headers_mut().insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
     }
-    response.headers_mut().insert(header::CONTENT_TYPE, kind.header());
+    if let Ok(kind) = HeaderValue::from_str(&kind.to_string()) {
+        response.headers_mut().insert(header::CONTENT_TYPE, kind);
+    }
     let headers = response.headers_mut();
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(
@@ -557,22 +654,31 @@ pub(crate) async fn download(
                 }
                 return response;
             }
-            let kind = query.accept.or(download.kind).unwrap_or_else(|| "application/octet-stream".into());
-            let disposition = disposition(query.inline.as_deref(), &kind);
-            download.kind = Some(kind);
-            let mut response = download_response(download, range.is_some()).await;
-            if !response.status().is_success() {
-                return response;
+            let kind = MediaType::read(&query.accept.or(download.kind).unwrap_or_default());
+            let inline = query.inline.as_deref() == Some("1");
+            let active = inline && kind.shown() == Shown::Active;
+            let rule = match (active, Uuid::parse_str(&account)) {
+                (true, Ok(owner)) => match state.identity.link_policies(owner).await {
+                    Ok(policies) => active_content(&policies),
+                    Err(error) => return crate::sessions::problem(error),
+                },
+                _ => DOWNLOAD.to_owned(),
+            };
+            let way = way(inline, &kind, &rule);
+            // A page is written from the whole.
+            if way == Way::Page && range.is_some() {
+                match jmap.download(&caller, &account, &blob, None).await {
+                    Ok(all) => download = all,
+                    Err(error) => return blob_problem(error),
+                }
             }
-            // The name as the client gave it, quoted; only printable ASCII, so that it cannot break the header. With
-            // `inline=1` the browser shows it in place (the web app's viewer) – under the download's sandbox policy.
-            let name: String = name.chars().filter(|c| c.is_ascii_graphic() && *c != '"' && *c != '\\').collect();
-            if let Ok(disposition) = HeaderValue::from_str(&format!("{disposition}; filename=\"{name}\"")) {
-                response.headers_mut().insert(header::CONTENT_DISPOSITION, disposition);
+            download.kind = Some(kind.to_string());
+            let mut response = file_response(download, range.is_some(), way, &name).await;
+            if response.status().is_success() {
+                // What the rules decide is asked anew each time.
+                let keep = if active { "private, no-store" } else { "private, immutable, max-age=31536000" };
+                response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(keep));
             }
-            response
-                .headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static("private, immutable, max-age=31536000"));
             response
         }
         Err(error) => blob_problem(error),
@@ -606,6 +712,13 @@ pub(crate) async fn write_file(
     }
 }
 
+/// A file the administration does not let the store take.
+pub(crate) fn policy_problem(policy: &str, origin: Option<Level>, message: impl Into<String>) -> Problem {
+    let large = policy == names::UPLOADS_MAX_BYTES;
+    let status = if large { StatusCode::PAYLOAD_TOO_LARGE } else { StatusCode::FORBIDDEN };
+    Problem::new(status).detail(message).policy(policy, origin)
+}
+
 /// A file that could not be written, as a problem – a direct write, or a file added through a link.
 pub(crate) fn write_problem(error: kernoid_files::FilesError) -> Response {
     use kernoid_files::FilesError;
@@ -616,6 +729,9 @@ pub(crate) fn write_problem(error: kernoid_files::FilesError) -> Response {
         FilesError::OverQuota => StatusCode::INSUFFICIENT_STORAGE,
         FilesError::Forbidden(_) => StatusCode::FORBIDDEN,
         FilesError::Refused(refused) => return refused_problem(refused),
+        FilesError::Policy { policy, origin, message } => {
+            return policy_problem(policy, *origin, message).into_response();
+        }
         _ => {
             tracing::warn!(%error, "a file was not written");
             return Problem::new(StatusCode::INTERNAL_SERVER_ERROR).into_response();

@@ -38,7 +38,7 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 
 ## Accounts and federation
 
-- A session lifetime set by the tenant's policy, within the instance's limits.
+- Accounts nobody uses ended by themselves, if the tenant wants it; rules that the owners of a team folder or space set.
 - An allow-list of authenticator models; custom profile data per tenant.
 - LDAP: `posixAccount` attributes, a cache of the tree for large tenants, a choice of who may read the directory.
 - Service accounts that log in with a key instead of a secret (RFC 7523).

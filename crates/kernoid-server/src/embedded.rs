@@ -31,9 +31,12 @@ use axum::{
     http::request::Parts,
     response::{IntoResponse, Response},
 };
-use kernoid_accounts::{Identity, InstanceInfo, account::AccountInfo};
+pub use kernoid_accounts::policies::{Place, Policies as Rules};
+use kernoid_accounts::{Identity, IdentityError, InstanceInfo, account::AccountInfo, policies::PolicyScope};
 use kernoid_config::Config;
+use kernoid_core::policy::Declaration;
 use kernoid_platform::{jobs::worker::Handlers, privacy::kernoid_privacy::holder::Holder};
+use kernoid_store::feed::Feed;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -58,6 +61,8 @@ pub struct Program {
     /// None: the program has not said whether it keeps any.
     holders: Option<Vec<Arc<dyn Holder>>>,
     brand: Option<Brand>,
+    /// Its name and its policies.
+    policies: Option<(String, Vec<Declaration>)>,
 }
 
 impl std::fmt::Debug for Program {
@@ -67,6 +72,7 @@ impl std::fmt::Debug for Program {
             .field("jobs", &self.jobs)
             .field("holders", &holders)
             .field("brand", &self.brand)
+            .field("policies", &self.policies.as_ref().map(|(name, policies)| (name, policies.len())))
             .finish()
     }
 }
@@ -80,6 +86,13 @@ impl Program {
     /// without administration rights look, and in the mail they get. Without it, all of it is kernoid's.
     pub fn brand(mut self, brand: Brand) -> Self {
         self.brand = Some(brand);
+        self
+    }
+
+    /// The program's own policies (KPR 0027, 7), all of them, under its `name` – the first part of each of their names.
+    /// Administrators find and set them beside kernoid's, in every tenant; [`Embedded::policies`] says what holds.
+    pub fn policies(mut self, name: impl Into<String>, policies: Vec<Declaration>) -> Self {
+        self.policies = Some((name.into(), policies));
         self
     }
 
@@ -114,6 +127,7 @@ pub struct Embedded {
     queue: kernoid_platform::jobs::Queue,
     notify: Option<kernoid_platform::notify::Notify>,
     certificates: Option<Arc<acme::Certificates>>,
+    policies: Policies,
 }
 
 impl Embedded {
@@ -144,6 +158,7 @@ impl Embedded {
         config.services = crate::compiled_services(config.services);
         crate::trust_ca_roots(&config).map_err(StartError::CaRoots)?;
         main_keys(&config)?;
+        crate::refuse_leaked_passwords(&config).map_err(StartError::LeakedPasswords)?;
         let separated = kernoid_store::migrate(&config.database).await?;
         let stores = Stores::open(Arc::new(config)).await?;
         let owner = kernoid_store::connect_owner(&stores.config.database).await?;
@@ -154,6 +169,12 @@ impl Embedded {
         let mut state = AppState::new(stores.db.clone(), stores.blobs.clone(), stores.identity(), oidc.clone())
             .with_limits(stores.limits())
             .with_services(config.services);
+        if let Some((name, policies)) = &program.policies {
+            state.identity.declare_policies(name, None, policies).await.map_err(StartError::Policies)?;
+        }
+        let feed = Feed::default();
+        tokio::spawn(feed.clone().listen(stores.db.clone(), shutdown.clone()));
+        let policies = Policies { identity: state.identity.clone(), feed };
         let notify = match config.services.notifications {
             true => Some(stores.notify_as(program.brand.as_ref()).await?),
             false => None,
@@ -222,7 +243,7 @@ impl Embedded {
         if let Some(certificates) = &certificates {
             tokio::spawn(certificates.clone().keep_fresh(shutdown.cancelled_owned()));
         }
-        Ok(Self { state, config: stores.config, queue, notify, certificates })
+        Ok(Self { state, config: stores.config, queue, notify, certificates, policies })
     }
 
     /// The certificates of the instances' domains, with `[http.acme]`: kernoid orders and renews them, and answers the
@@ -242,6 +263,11 @@ impl Embedded {
     /// The queue in kernoid's database: the program adds its jobs here (`Queue::add` in its own transaction).
     pub fn queue(&self) -> &kernoid_platform::jobs::Queue {
         &self.queue
+    }
+
+    /// What administrators allow (KPR 0027, 7), for the program to keep to.
+    pub fn policies(&self) -> &Policies {
+        &self.policies
     }
 
     /// Notifications (KPR 0019), with the service `notifications`: the program declares its kinds under a name of its own
@@ -274,6 +300,28 @@ impl Embedded {
     /// body, as an extractor does by its place.
     pub fn router_with(&self, program: Router, transfers: Router) -> Router {
         crate::router_with(self.state.clone(), program, transfers, &self.config.http)
+    }
+}
+
+/// What holds in a tenant, or in one file store or space of it, by kernoid's policies and the program's own.
+#[derive(Debug, Clone)]
+pub struct Policies {
+    identity: Identity,
+    feed: Feed,
+}
+
+impl Policies {
+    /// The rules as they are now: `get` and `links` for kernoid's, `of` for a declaration of the program's. A program
+    /// asks when it needs them, or keeps them until [`changes`](Self::changes) names the tenant.
+    pub async fn at(&self, tenant: Uuid, place: Option<Place>) -> Result<Rules, IdentityError> {
+        self.identity.policies_at(PolicyScope::Tenant(tenant, place)).await
+    }
+
+    /// Ids of tenants whose rules may have changed from now on: of a tenant for its own, of an instance for all its
+    /// tenants, and `kernoid_store::feed::EVERY_ACCOUNT` – or that the receiver lagged – for all there are. Other ids
+    /// are heard as well, of accounts that saw some change: they are to be passed over.
+    pub fn changes(&self) -> tokio::sync::broadcast::Receiver<Uuid> {
+        self.feed.subscribe()
     }
 }
 

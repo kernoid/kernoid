@@ -27,10 +27,14 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 pub use crate::throttle::{FAILURE_WINDOW, FAILURES_PER_ADDRESS, FAILURES_PER_NAME};
+use kernoid_core::policy::kernoid::{self, names};
+use kernoid_store::policies::Policies;
+
 use crate::{
     Identity, IdentityError, Result,
     account::{AccountInfo, Keep},
     logged_in::LoggedIn,
+    policies::refused_by,
     throttle::name_key,
 };
 
@@ -383,6 +387,19 @@ impl Identity {
         client: &ClientMeta,
         password_set: Option<Timestamp>,
     ) -> Result<NewSession> {
+        let policies = Policies::of_tenant(self.pool(), account.tenant, None).await?;
+        let way = match checks.first().map(String::as_str) {
+            Some(CHECK_PASSKEY) => kernoid::PASSKEY,
+            Some(CHECK_IDP) => kernoid::PROVIDER,
+            Some(CHECK_CREDENTIAL) => kernoid::CREDENTIAL,
+            _ => kernoid::PASSWORD,
+        };
+        if !policies.get(names::LOGIN_METHODS).value.words().contains(way) {
+            let message = "this way to log in is not allowed here; take another one";
+            return Err(refused_by(&policies, names::LOGIN_METHODS, message));
+        }
+        let hours = policies.get(names::SESSIONS_MAX_HOURS).value.number();
+        let lifetime = hours.map_or(lifetime, |hours| lifetime.min(Duration::from_secs(hours * 3600)));
         let id = Uuid::now_v7();
         let token = new_token(id)?;
         let token_hash = lookup_hash(&token);
@@ -450,13 +467,15 @@ impl Identity {
     pub async fn session(&self, instance: Uuid, token: &str) -> Result<SessionInfo> {
         let id = token_session(token).ok_or(IdentityError::InvalidSession)?;
         let row = sqlx::query!(
-            r#"SELECT s.id, s.token_hash, s.checks, s.created_at, s.expires_at, s.instance_id, s.tenant_id,
+            r#"SELECT s.id AS "id!", s.token_hash AS "token_hash!", s.checks AS "checks!", s.created_at AS "created_at!",
+                      s.ends_at AS "ends_at!", s.instance_id AS "instance_id!", s.tenant_id AS "tenant_id!",
+                      s.last_used_at < now() - interval '1 minute' AS "unnoted!",
                       a.id AS account_id, a.display_name, coalesce(a.primary_address, a.username, a.email, '') AS "primary_address!", a.primary_address IS NOT NULL AS "native!", a.active AS account_active,
                       t.active AS tenant_active
-               FROM sessions s
+               FROM live_sessions s
                JOIN accounts a ON a.id = s.account_id
                JOIN tenants t ON t.id = s.tenant_id
-               WHERE s.id = $1 AND s.instance_id = $2 AND s.terminated_at IS NULL AND s.expires_at > now()"#,
+               WHERE s.id = $1 AND s.instance_id = $2 AND s.ends_at > now()"#,
             id,
             instance,
         )
@@ -467,6 +486,9 @@ impl Identity {
             return Err(IdentityError::InvalidSession);
         }
         crate::recognised::mark();
+        if row.unnoted {
+            self.note_session_use(row.id).await?;
+        }
         Ok(SessionInfo {
             id: row.id,
             account: AccountInfo {
@@ -484,8 +506,19 @@ impl Identity {
             },
             checks: row.checks,
             created_at: row.created_at.to_jiff(),
-            expires_at: row.expires_at.to_jiff(),
+            expires_at: row.ends_at.to_jiff(),
         })
+    }
+
+    /// Notes that a session is in use, for `sessions.idle_minutes` (KPR 0027, 5.3) – at most once a minute.
+    pub async fn note_session_use(&self, session: Uuid) -> Result<()> {
+        sqlx::query!(
+            "UPDATE sessions SET last_used_at = now() WHERE id = $1 AND last_used_at < now() - interval '1 minute'",
+            session,
+        )
+        .execute(self.pool())
+        .await?;
+        Ok(())
     }
 
     /// Like [`Identity::session`], for a session that reaches the account's data – mail, files, calendars and
@@ -607,10 +640,10 @@ impl Identity {
     /// The sessions of an account that are still valid, newest first.
     pub async fn account_sessions(&self, account: Uuid) -> Result<Vec<SessionSummary>> {
         let rows = sqlx::query!(
-            r#"SELECT id, account_id, checks, created_at, expires_at, host(client_address) AS "client_address?",
-                      user_agent
-               FROM sessions
-               WHERE account_id = $1 AND terminated_at IS NULL AND expires_at > now()
+            r#"SELECT id AS "id!", account_id AS "account_id!", checks AS "checks!", created_at AS "created_at!",
+                      ends_at AS "ends_at!", host(client_address) AS "client_address?", user_agent
+               FROM live_sessions
+               WHERE account_id = $1 AND ends_at > now()
                ORDER BY created_at DESC"#,
             account,
         )
@@ -623,7 +656,7 @@ impl Identity {
                 account: row.account_id,
                 checks: row.checks,
                 created_at: row.created_at.to_jiff(),
-                expires_at: row.expires_at.to_jiff(),
+                expires_at: row.ends_at.to_jiff(),
                 client_address: row.client_address,
                 user_agent: row.user_agent,
             })
@@ -743,8 +776,8 @@ impl Identity {
     pub(crate) async fn factor_login(&self, account: Uuid, login: Option<&LoggedIn>) -> Result<Option<Refusal>> {
         let Some(LoggedIn::Session(id)) = login else { return Ok(Some(|| IdentityError::SessionRequired)) };
         let session = sqlx::query!(
-            "SELECT checks, created_at FROM sessions
-             WHERE id = $1 AND account_id = $2 AND terminated_at IS NULL AND expires_at > now()",
+            r#"SELECT checks AS "checks!", created_at AS "created_at!" FROM live_sessions
+               WHERE id = $1 AND account_id = $2 AND ends_at > now()"#,
             id,
             account,
         )
@@ -778,6 +811,13 @@ impl Identity {
                 .rows_affected();
         sqlx::query!("DELETE FROM service_admin_tokens WHERE expires_at < now()").execute(self.pool()).await?;
         self.clean_up_requests().await?;
+        // What was set for spaces goes with them (KPR 0027, 3).
+        sqlx::query!(
+            "DELETE FROM policies p WHERE p.place_kind = 'space'
+               AND NOT EXISTS (SELECT 1 FROM relay_spaces s WHERE s.space = p.place_id::text)"
+        )
+        .execute(self.pool())
+        .await?;
         sqlx::query!("DELETE FROM webauthn_challenges WHERE expires_at < now()").execute(self.pool()).await?;
         let devices = sqlx::query!("DELETE FROM known_devices WHERE expires_at < now()")
             .execute(self.pool())

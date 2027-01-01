@@ -182,7 +182,7 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   MAY get further members; a client MUST ignore those it does not know.
 - **The API description** names for every operation who may call it, what it takes and every status it answers with.
 - **GraphQL** says the same in `extensions`: `code`, `type`, `errors` (pointers name the arguments of the field, as
-  GraphQL writes them: `#/displayName`), and `permission`, `service` and `retryAfter` where section 10.5 has them.
+  GraphQL writes them: `#/displayName`), and `permission`, `service`, `policy` with `origin`, and `retryAfter` where section 10.5 has them.
 - **Who may not, learns nothing.** The permission is checked before anything is looked up: without it the answer is
   `forbidden`, the same whether the object exists or not.
 
@@ -431,6 +431,7 @@ client takes one it does not know by its status. The GraphQL code is coarser and
 | `consent-required` | 403 | `CONSENT_REQUIRED` | the person has to agree first |
 | `confirmation-required` | 403 | `CONFIRMATION_REQUIRED` | the person has to confirm a login whose answer goes to a program on their device (KPR 0023, 1) |
 | `forbidden` | 403 | `FORBIDDEN` | not allowed; the permission missing, if it is one, is in `permission` |
+| `policy` | 403 | `POLICY` | the administration does not allow it: `policy` names the rule, `origin` the level that set it (KPR 0027, 4) |
 | `own-erasure-off` | 403 | `FORBIDDEN` | the tenant does not let its people ask for their own erasure; its administrators are the ones to ask (KPR 0020, 4.1) |
 | `account-deactivated` | 403 | `FORBIDDEN` | the login is right, the account or its tenant deactivated |
 | `csrf` | 403 | – | the cookie came without the header `kernoid-csrf` or from another origin |

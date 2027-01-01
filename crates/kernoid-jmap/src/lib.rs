@@ -38,7 +38,7 @@ use kernoid_mail::Mail;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-pub use blob::{BlobId, Download};
+pub use blob::{BlobId, Download, safe_page};
 pub use files::FileDownload;
 pub use request::{RequestError, moves_contents};
 

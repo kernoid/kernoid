@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use kernoid_store::policies::Policies;
+
 use crate::{
     Address, AtMember, Identity, IdentityError, Result,
     app_login::AppLogins,
@@ -27,6 +29,10 @@ use crate::{
     tenant::Tenant,
     valid_name,
 };
+
+fn yes() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
@@ -152,6 +158,9 @@ pub enum AccountEvent {
         /// What the link lets people do.
         read: bool,
         add: bool,
+        /// Links made before there was a choice may.
+        #[serde(default = "yes")]
+        download: bool,
     },
     #[serde(rename = "account.file_link_removed")]
     FileLinkRemoved { id: Uuid },
@@ -989,6 +998,9 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 .await?;
                 sqlx::query!("DELETE FROM file_access WHERE owner_id = $1", id).execute(&mut *connection).await?;
                 sqlx::query!("DELETE FROM file_links WHERE owner_id = $1", id).execute(&mut *connection).await?;
+                sqlx::query!("DELETE FROM policies WHERE place_kind = 'store' AND place_id = $1", id)
+                    .execute(&mut *connection)
+                    .await?;
             }
             // The row – with the token – is written by the command (`file_link`).
             AccountEvent::FileLinkAdded { .. } => {}
@@ -1174,6 +1186,9 @@ async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Res
     sqlx::query!("DELETE FROM service_secrets WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_avatars WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_services WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM policies WHERE place_kind = 'store' AND place_id = $1", id)
+        .execute(&mut *connection)
+        .await?;
     sqlx::query!("DELETE FROM known_devices WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM openpgp_key_copies WHERE fingerprint IN (SELECT fingerprint FROM openpgp_keys WHERE account_id = $1)", id)
         .execute(&mut *connection)
@@ -1440,7 +1455,11 @@ impl Identity {
         };
         let (instance, tenant) = self.account_owner(account).await?;
         let hash = match change.password.clone() {
-            Some(password) => Some(blocking(move || password::hash(&password)).await.at("password")?),
+            Some(password) => {
+                let mut rules = self.password_rules_of(account).await?;
+                rules.names.extend([&change.display_name, &change.username].into_iter().flatten().cloned());
+                Some(blocking(move || rules.hash(&password)).await.at("password")?)
+            }
             None => None,
         };
         let username = change.username.as_deref().map(crate::login::valid_username).transpose().at("username")?;
@@ -1577,7 +1596,13 @@ impl Identity {
     /// Creates an account with everything about it in one command: a value that is refused leaves no account behind.
     pub async fn create_account(&self, tenant: Uuid, new: &NewAccount<'_>, creator: &str) -> Result<Uuid> {
         let hash = match new.password.map(str::to_owned) {
-            Some(password) => Some(blocking(move || password::hash(&password)).await.at("password")?),
+            Some(password) => {
+                let email = new.email.map(|(email, _)| email.as_str());
+                let names = [Some(new.display_name), new.username, email, new.address.map(Address::as_str)];
+                let names = names.into_iter().flatten().map(str::to_owned).collect();
+                let rules = self.password_rules(tenant, names).await?;
+                Some(blocking(move || rules.hash(&password)).await.at("password")?)
+            }
             None => None,
         };
         self.create_account_hashed(tenant, new, hash, creator).await
@@ -1803,6 +1828,28 @@ impl Identity {
         Ok(loaded.state.deactivated)
     }
 
+    /// What a new password in a tenant has to be, for a person with these names and addresses.
+    pub(crate) async fn password_rules(&self, tenant: Uuid, names: Vec<String>) -> Result<password::Rules> {
+        Ok(password::Rules::new(&Policies::of_tenant(self.pool(), tenant, None).await?, names))
+    }
+
+    /// The same for an account that is there.
+    pub(crate) async fn password_rules_of(&self, account: Uuid) -> Result<password::Rules> {
+        let row = sqlx::query!(
+            r#"SELECT a.tenant_id, a.display_name, a.username, a.email,
+                      ARRAY(SELECT address FROM addresses WHERE account_id = a.id) AS "addresses!"
+               FROM accounts a WHERE a.id = $1"#,
+            account,
+        )
+        .fetch_optional(self.pool())
+        .await?
+        .ok_or(IdentityError::NotFound("the account"))?;
+        let mut names = row.addresses;
+        names.push(row.display_name);
+        names.extend([row.username, row.email].into_iter().flatten());
+        self.password_rules(row.tenant_id, names).await
+    }
+
     /// Sets the account's password and ends its sessions, the logins of its apps and its app passwords. The event
     /// records that it changed; the hash goes to `account_passwords` in the same transaction.
     pub async fn set_password(&self, account: Uuid, password: &str, creator: &str) -> Result<()> {
@@ -1819,7 +1866,8 @@ impl Identity {
         creator: &str,
     ) -> Result<()> {
         let password = password.to_owned();
-        let hash = blocking(move || password::hash(&password)).await.at("password")?;
+        let rules = self.password_rules_of(account).await?;
+        let hash = blocking(move || rules.hash(&password)).await.at("password")?;
         self.store_password(account, hash, None, except, keep, creator).await
     }
 
@@ -1986,7 +2034,7 @@ impl Identity {
         }
         if let Some(hash) = hash.filter(|hash| password::needs_rehash(hash)) {
             let password = password.to_owned();
-            match blocking(move || password::hash(&password)).await {
+            match blocking(move || password::hash_unchecked(&password)).await {
                 Ok(new) => {
                     let updated = sqlx::query!(
                         "UPDATE account_passwords SET hash = $2 WHERE account_id = $1 AND hash = $3",

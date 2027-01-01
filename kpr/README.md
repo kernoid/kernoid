@@ -38,6 +38,7 @@ Each rule has one KPR that owns it; the others refer to it. Rust interfaces are 
 | [0024](0024-administration-configuration-modules.md) | Administration, configuration and modules |
 | [0025](0025-stores-and-modes.md) | Stores and modes |
 | [0026](0026-invitations.md) | Invitations: who may bring in whom |
+| [0027](0027-policies.md) | Policies: what an administration allows, level by level |
 
 Retired, their text now elsewhere – each file keeps a table of where its sections went, and its number is not given out
 again: [0007](0007-push-notifications.md) (now in 0019), [0009](0009-kernoid-in-other-servers.md),

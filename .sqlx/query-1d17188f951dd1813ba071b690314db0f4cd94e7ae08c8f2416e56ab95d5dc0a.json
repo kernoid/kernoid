@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM policies WHERE place_kind = 'store' AND place_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1d17188f951dd1813ba071b690314db0f4cd94e7ae08c8f2416e56ab95d5dc0a"
+}

@@ -19,7 +19,7 @@ A permission allows one kind of administration. **Tenant permissions** act withi
 | `directory.read` | seeing the tenant, its accounts, groups, roles, projects and applications, and the audit log |
 | `tenant.manage` | the tenant's name; switching modules on and off; the tenant's default mail quota |
 | `domains.manage` | claiming, verifying and removing mail domains |
-| `policies.manage` | the tenant's policies, e.g. requiring a second factor |
+| `policies.manage` | the tenant's [rules](#rules): links, uploads, logins, passwords; removing links; requiring a second factor |
 | `accounts.manage` | creating and changing accounts, aliases, passwords, resetting second factors, ending sessions and logins of apps, removing app passwords, withdrawing consents; shared mailboxes and an account's mail: quota, mailboxes, Sieve scripts, importing messages, who may use it ([Mail]({{ '/mail/' | relative_url }})) – with the safeguards below |
 | `groups.manage` | creating, renaming and removing groups, changing their members and their addresses (a group with an address is a distribution list) |
 | `roles.manage` | defining the tenant's own roles; granting and revoking tenant roles |
@@ -140,6 +140,57 @@ does with `x-zitadel-orgid`. For anyone without an instance role, another tenant
 - **Checked when it counts.** Permissions, the last administrator and versions are checked in the transaction that makes
   the change, so that two changes at the same moment do not get around them.
 - **Everything is recorded.** Every change is an event naming the administrator (`account:<id>`).
+
+## Rules
+
+What people may do is bounded by rules (*policies* in the API), each set at a level
+([KPR 0027](https://github.com/kernoid/kernoid/blob/main/kpr/0027-policies.md)):
+
+| Level | Set by | Where |
+|---|---|---|
+| the installation | `instance.manage` | the administration's *Instance › Rules*, `/v1/instance/policies`, `kernoid policies set <INSTANCE> …` |
+| the tenant | `policies.manage` | *Security › Rules*, `/v1/tenant/policies`, `kernoid policies set <TENANT> …` |
+| one team folder, the files of one account, one space | `policies.manage` | the same with *Rules for* or `place=store:<id>`, `place=space:<id>`; a space only over the API and the command line |
+
+**A lower level can only be stricter.** Something looser is refused; where the level above becomes stricter later, it holds.
+Each rule shows what is in force and who made it so. Only the installation may be looser than a default.
+
+| Rule | Default | Levels |
+|---|---|---|
+| `links.allowed` – public links | allowed | all |
+| `links.expiry_required` – links need an end | no | all |
+| `links.max_days` – longest duration of links | no limit | all |
+| `links.password_required` – links need a password | no | all |
+| `links.download` – links let people save files | allowed | all |
+| `links.drop_box` – links let people add files | allowed | all |
+| `files.active_content` – HTML, SVG and other XML: `show` a cleaned copy, only `download`, `hide` from people with a link | `download` | all |
+| `uploads.max_bytes` – largest file | no limit but `files.max_file_size` | all |
+| `uploads.blocked_types` – endings and media types not taken | none | all |
+| `login.methods` – password, passkey, another identity provider, digital credential | all | installation, tenant |
+| `login.second_factor` – everybody needs a second factor | no | installation, tenant |
+| `sessions.max_hours` – longest login | 720 | installation, tenant |
+| `sessions.idle_minutes` – logout when idle | never | installation, tenant |
+| `passwords.min_length` – shortest new password | 12 | installation, tenant |
+| `passwords.refuse_guessable` – no names, repetitions, sequences | yes | installation, tenant |
+| `app_passwords.allowed` – app passwords | allowed | installation, tenant |
+| `mail.forwarding` – mail scripts pass mail on outside | allowed | installation, tenant |
+
+- **Rules hold at once, for what is there as well.** A link that no longer fits is closed, not removed: when the rule is
+  taken back, it opens again. Before it is saved, a change says how many links it closes, shortens or narrows
+  (`POST …/policies/{name}/preview`). Files already stored stay, passwords hold until they are changed, and logins go on when a
+  way to log in is no longer allowed.
+- **Nobody locks themselves out.** Ways to log in that would leave no administrator one are refused.
+- **What rules cannot do:** a link without saving keeps honest people from keeping copies – what a browser shows can be
+  kept. A blocked type goes by name and media type, not by content; for that there is the
+  [malware scan]({{ '/modules/' | relative_url }}). In end-to-end encrypted spaces kernoid sees no files: there the
+  programs on the devices keep to the rules for uploads.
+- Every change is in the audit log, and the other administrators get a notice.
+
+**Security** in the administration (`directory.read`) also shows what could be stronger – administrators without a second
+factor, a single administrator, links without an end or a password, app passwords, accounts nobody used for 180 days –, who
+has which role, and **every public link of the tenant** with the way to remove it (`GET /v1/tenant/security`,
+`GET /v1/tenant/links`). The names of people's own files are not shown there. It is computed when it is opened; nothing is
+sent anywhere.
 
 ## Projects
 

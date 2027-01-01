@@ -19,6 +19,7 @@ pub mod journal;
 mod keys;
 pub mod lock;
 pub mod parts;
+pub mod policies;
 pub mod rewrap;
 pub mod scan;
 pub mod subject;

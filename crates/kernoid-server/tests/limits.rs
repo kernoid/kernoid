@@ -431,7 +431,7 @@ async fn a_link_takes_so_many_files_an_hour(owner: PgPool) {
     let mut tokens = Vec::new();
     for name in ["Box", "Other"] {
         let made = files.create(&access, NewNode::directory(None, name), &SetOptions::default()).await.unwrap();
-        let rights = LinkRights { read: false, add: true };
+        let rights = LinkRights { read: false, download: false, add: true };
         let identity = w.stores.identity();
         tokens.push(identity.add_file_link(w.alice, made.node.id, rights, None, None, WHO).await.unwrap().1);
     }

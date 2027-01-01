@@ -63,6 +63,7 @@ impl From<FilesError> for SetError {
             FilesError::HasChildren => "nodeHasChildren",
             FilesError::OverQuota => "overQuota",
             FilesError::TooLarge { .. } => "tooLarge",
+            FilesError::Policy { policy, origin, message } => return Self::policy(policy, *origin, message),
             _ => "forbidden",
         };
         Self::new(kind, error.to_string())

@@ -7,6 +7,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use kernoid_core::policy::Level;
 use serde::Serialize;
 
 /// What the types of kernoid's problems start with (KPR 0024, 10.5).
@@ -32,6 +33,12 @@ pub struct Problem {
     /// The service that is switched off (type `service-off`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
+    /// The policy that does not allow it (type `policy`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
+    /// The level that says so: `operator`, `tenant` or `place`; absent where it is the default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 /// One part of the request at fault: exactly one of `pointer`, `parameter` and `header` says which.
@@ -63,6 +70,13 @@ impl Problem {
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
         self
+    }
+
+    /// A policy of the administration does not allow it (KPR 0027, 4).
+    pub fn policy(mut self, policy: impl Into<String>, origin: Option<Level>) -> Self {
+        self.policy = Some(policy.into());
+        self.origin = origin.map(|level| level.as_str().to_owned());
+        self.kind("policy")
     }
 
     /// A problem of another type than the status alone says: `kind` is the part after `urn:kernoid:problem:`.

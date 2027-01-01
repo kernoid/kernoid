@@ -51,8 +51,13 @@ impl Oidc {
     /// The program a service account's token sends for: the token's project, if the account holds its role
     /// [`NOTIFY_ROLE`] now.
     pub async fn notify_sender(&self, instance: &InstanceInfo, token: &str) -> Result<Sender> {
+        self.program(instance, token, NOTIFY_ROLE).await
+    }
+
+    /// The program of a service account's token, if the account holds `role` of its project now.
+    pub async fn program(&self, instance: &InstanceInfo, token: &str, role: &str) -> Result<Sender> {
         let token = self.verify_service_token(instance, token).await?;
-        if !token.has_role(NOTIFY_ROLE) {
+        if !token.has_role(role) {
             return Err(OidcError::InvalidClient);
         }
         let project = token.project;
@@ -82,6 +87,23 @@ impl Oidc {
             name: row.name,
             hosts,
         })
+    }
+
+    /// Whether the program is one of `tenant`: the project's own, or one that was granted it.
+    pub async fn may_serve(&self, program: &Sender, tenant: Uuid) -> Result<bool> {
+        sqlx::query_scalar!(
+            r#"SELECT EXISTS (
+                 SELECT 1 FROM tenants t WHERE t.id = $1 AND t.active AND t.instance_id = $2
+                   AND (t.id = $3 OR EXISTS (SELECT 1 FROM project_grants g WHERE g.project_id = $4 AND g.tenant_id = t.id))
+               ) AS "found!""#,
+            tenant,
+            program.instance,
+            program.tenant,
+            program.project,
+        )
+        .fetch_one(self.pool())
+        .await
+        .map_err(internal)
     }
 
     /// Whether the program may send to `account`: an active account of the instance whose tenant is the project's or

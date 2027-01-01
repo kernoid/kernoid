@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT round(extract(epoch FROM ends_at - created_at) / 3600)::bigint AS \"hours!\"\n               FROM live_sessions WHERE account_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hours!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "14082130a8f49ecf53b6c11af407db9ab3dff86c8b16d38b9bf05cb15294d1ed"
+}

@@ -155,8 +155,10 @@ impl Identity {
             .map(|address| Address::parse(address).map_err(|error| refused(error, "native_address")))
             .transpose()?;
         let username = new.username.map(crate::login::valid_username).transpose().at("username")?;
-        crate::password::check_policy(new.password).at("password")?;
         let tenant = self.registration_tenant(instance, native.as_ref()).await?;
+        let names = [Some(new.display_name), Some(new.email), new.native_address, new.username];
+        let rules = self.password_rules(tenant, names.into_iter().flatten().map(str::to_owned).collect()).await?;
+        rules.check(new.password).at("password")?;
         if username.is_some() && !self.tenant(instance, tenant).await?.state.login_policy.usernames {
             return Err(IdentityError::Refused("this tenant does not use usernames".into()).at("username"));
         }
@@ -176,7 +178,7 @@ impl Identity {
         }
         self.count_request(instance, &format!("register-to:{email}"), PER_EMAIL).await?;
         let password = new.password.to_owned();
-        let hash = tokio::task::spawn_blocking(move || crate::password::hash(&password))
+        let hash = tokio::task::spawn_blocking(move || rules.hash(&password))
             .await
             .map_err(|_| IdentityError::Refused("cannot hash the password".into()))??;
         // Eight digits, each without bias.

@@ -72,9 +72,13 @@ There is one implementation: `kernoid_core::policy` in the kit, a pure function.
 | operator | `instance.manage` | `instance.read` |
 | tenant, place | `policies.manage` | `directory.read` |
 
-- A setting is the event `instance.policy_set` or `tenant.policy_set` with `policy`, `value` and, for a place, `place`.
-  Taking it back is the same event without `value`. So every change is in the audit log of its level.
-- `policies` is the read model of both; a runtime reads rules from it alone.
+- A setting is the event `instance.policy_set` or `tenant.policy_set` with `policy` and `value`, taking it back
+  `instance.policy_removed` or `tenant.policy_removed` with `policy`; a tenant's name the `place`, null for all of the
+  tenant. So every change is in the audit log of its level.
+- `policies` is the read model of both; a runtime reads rules from it alone. A setting its declaration can no longer
+  read – another version declared it otherwise – is passed over, with a warning in the log.
+- The others who may change a policy get a notice when somebody did (`policy.changed`, KPR 0019), where the
+  installation runs notifications.
 - The place of a store is an account or drive of the tenant, that of a space one the tenant's relay keeps. Its settings
   go with it.
 - A change that would leave a tenant without an administrator who can log in MUST be refused (section 5.3).
@@ -111,6 +115,8 @@ Of links to files (KPR 0005, 11.3), at every level including a place:
 - **Opening:** the rules in force when a link is opened decide, not those of when it was made. A link without the password it
   needs is closed; one without an end ends `links.max_days` after it was made, and is closed if an end is required and
   none follows; what a link may no longer do – add, save – it does no longer. A link that may do nothing is closed.
+- **Who makes one** through JMAP learns the rules in force from `FileLink/get` (`rules`), and of each link whether it is
+  `open`, when it `ends` and which policy it is `closedBy`.
 - A closed link is not removed. When the rule is taken back, it opens again.
 - Whoever opens a closed link learns that there is no such link, as with one that expired.
 - **Viewing without saving** (`mayDownload` false): files that a browser shows in place are shown, others are not sent. This
@@ -132,7 +138,8 @@ At every level including a place:
 - Which types are shown at all is one list, `kernoid_core::media`: images but SVG, sound, video, PDF and plain text.
   Programs take it from there.
 - A file is checked by its name and its media type when it is written, renamed, given another type, copied or
-  moved into a store – over JMAP, WebDAV and links alike. Files already there stay.
+  moved into a store – over JMAP, WebDAV and links alike. Files already there stay. What is refused answers the problem `policy` or
+  JMAP's `forbidden` with `policy` and `origin`; a file that is too large answers 413 over HTTP.
 - The name and type are what the sender says. This keeps mistakes out, not somebody who means to get a file in; for that there is the malware scan
   (KPR 0005, 5).
 - kernoid does not see the content of spaces. Of a space's rules the programs on its devices keep to what is stored, and the server
@@ -147,19 +154,23 @@ For the operator and the tenant:
 | `sessions.max_hours` | `at_most`, hours, 1 to 720 | 720 | A session ends at the latest so long after the login. |
 | `sessions.idle_minutes` | `at_most`, minutes, 5 to 43200 | `null` | A session ends when nothing was done with it for so long. |
 | `passwords.min_length` | `at_least`, characters, 12 to 128 | 12 | The shortest new password. |
-| `passwords.refuse_guessable` | `required` | `true` | New passwords must not be the person's name or address, one character repeated or a plain sequence. |
+| `passwords.refuse_guessable` | `required` | `true` | New passwords must not be easy to guess (below). |
 | `login.methods` | `only` `password`, `passkey`, `provider`, `credential` | all | The ways to log in. |
 | `login.second_factor` | `required` | `false` | Everybody needs a second factor. |
 | `app_passwords.allowed` | `allowed` | `true` | Programs may log in with passwords of their own. |
 
-- Session rules hold for sessions there are, from the moment they are set. Use is noted at most once a minute.
-- Password rules are looked at when a password is set. Where the configuration names a list of leaked passwords
+- Session rules hold for sessions there are, from the moment they are set. Use is noted at most once a minute: any request
+  with the session, an app's token renewed within it. An open window that asks by itself counts as use.
+- Password rules are looked at when a password is set; passwords of links keep their own minimum (KPR 0005, 11.3). Easy to guess
+  is the person's name or address, also with digits or signs around it; a piece of up to four characters repeated; and a
+  sequence of the alphabet, the digits or a row of the keyboard. Where the configuration names a list of leaked passwords
   (`login.leaked_passwords`), a new password in it is refused. The list is a file of the installation; nothing about a password leaves it.
-- `login.methods`: a way that is not allowed is refused at the login; sessions there are go on. A change is refused when no
+- `login.methods` is about the first step of a login; a way that is not allowed is refused at the login; sessions there are go on. A change is refused when no
   active administrator of the tenant would have an allowed way left. The instance's rule is checked for the administrators of the
   instance.
 - `login.second_factor` works as the tenant's own switch with its period of grace (KPR 0003, 12); whichever asks for it holds.
-- App passwords that exist do not work while they are not allowed; they are not removed.
+- App passwords that exist do not work while they are not allowed; they are not removed. Programs that take a person's own
+  password take it still, unless `login.methods` is without `password`.
 
 ### 5.4 Mail
 
@@ -172,11 +183,13 @@ bounded by it.
 
 ## 6. Looking over
 
-- `GET /v1/tenant/links` lists every link of the tenant – what it opens, whose, by whom, until when, and whether the
-  rules let it open –; `DELETE /v1/tenant/links/{id}` closes one for good (`policies.manage`).
-- `GET /v1/tenant/security` names what is weaker than it could be, each with where to change it: administrators without a
-  second factor, links without an end or a password, no second factor required, apps with passwords of their own, accounts nobody used for a long
-  time. It is computed when asked for; nothing is sent anywhere.
+- `GET /v1/tenant/links` lists every link of the tenant – whose, by whom, until when, and whether the rules let it
+  open –; the name of what it opens is told for drives only, not how people call their own files. `DELETE /v1/tenant/links/{id}` removes one (`policies.manage`).
+- `GET /v1/tenant/security` names what is weaker than it could be, each with the policy that changes it: administrators
+  without a second factor, a single administrator, no second factor required, links without an end or a password, app
+  passwords, mail scripts that pass mail on, active accounts nobody used for 180 days. It names who has a role in the
+  tenant – also through a group –, which, and whether with a second factor. It is computed when asked for; nothing is
+  sent anywhere.
 
 ## 7. Programs
 
@@ -185,12 +198,13 @@ A program built on kernoid uses the same rules instead of its own:
 - **Declaring.** A program declares its policies with their whole list: in kernoid's process with
   `embedded::Program::policies`, elsewhere with `PUT /v1/policies/declarations` as a service account with the project
   role `policies`. The first part of every name is the program's; a program MUST NOT declare under another's name or kernoid's
-  areas. A policy no longer declared is no longer shown; its settings stay and hold again when it is declared again.
+  areas. A policy no longer declared is no longer shown; its settings stay and hold again when it is declared again. What a
+  program that builds kernoid in declares holds for every instance of the process, else for the instance of the project.
 - **Asking.** `GET /v1/policies/effective?tenant=…&place=…` – in the process `Embedded::policies` – answers
   kernoid's and the program's own policies as they are in force, each with its origin. Programs ask about the tenants
   that may use their project.
-- **Hearing of changes.** The answer has an `ETag`. With `If-None-Match` and `wait` (seconds, at most 60) it is given as soon as
-  something changed, or 304. In the process a listener is told.
+- **Hearing of changes.** The answer has an `ETag`. With `If-None-Match` and `wait` (seconds, at most 25) it is given as soon as
+  something changed, or 304. In the process `Policies::changes` tells.
 - **Without kernoid's accounts.** A program that logs people in elsewhere has no tenant here. It takes `kernoid_core::policy` with layers
   of its own – its configuration for the operator, its space's settings for the place –, and `policy::links` for what a link may do.
 - **Devices that were offline.** A link made on a device that did not know the newest rule is bounded where it is opened:

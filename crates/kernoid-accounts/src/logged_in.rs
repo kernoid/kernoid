@@ -40,8 +40,8 @@ impl LoggedIn {
     pub async fn stands(&self, pool: &PgPool, account: Uuid) -> sqlx::Result<bool> {
         let checks = match self {
             Self::Session(id) => sqlx::query!(
-                "SELECT checks FROM sessions
-                     WHERE id = $1 AND account_id = $2 AND terminated_at IS NULL AND expires_at > now()",
+                r#"SELECT checks AS "checks!" FROM live_sessions
+                     WHERE id = $1 AND account_id = $2 AND ends_at > now()"#,
                 id,
                 account,
             )
@@ -51,10 +51,10 @@ impl LoggedIn {
             Self::Family(family) => sqlx::query!(
                 "SELECT r.checks, p.mfa_required FROM refresh_tokens r
                      JOIN applications p ON p.id = r.application_id
-                     LEFT JOIN sessions s ON s.id = r.session_id
+                     LEFT JOIN live_sessions s ON s.id = r.session_id
                      WHERE r.family = $1 AND r.account_id = $2 AND r.used_at IS NULL AND r.expires_at > now()
                        AND p.active
-                       AND (r.offline OR (s.terminated_at IS NULL AND s.expires_at > now()))
+                       AND (r.offline OR s.ends_at > now())
                      LIMIT 1",
                 family,
                 account,
@@ -68,10 +68,10 @@ impl LoggedIn {
                     r#"SELECT EXISTS (
                            SELECT 1 FROM access_tokens k
                            JOIN applications p ON p.id = k.application_id
-                           LEFT JOIN sessions s ON s.id = k.session_id
+                           LEFT JOIN live_sessions s ON s.id = k.session_id
                            WHERE k.token_hash = $1 AND k.account_id = $2 AND k.expires_at > now()
                              AND p.active
-                             AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))
+                             AND (k.session_id IS NULL OR s.ends_at > now())
                        ) AS "stands!""#,
                     hash,
                     account,
@@ -80,6 +80,9 @@ impl LoggedIn {
                 .await;
             }
             Self::AppPassword(id) => {
+                if !crate::app_password::app_passwords_allowed(pool, account).await? {
+                    return Ok(false);
+                }
                 return sqlx::query_scalar!(
                     r#"SELECT EXISTS (
                            SELECT 1 FROM account_app_passwords WHERE id = $1 AND account_id = $2

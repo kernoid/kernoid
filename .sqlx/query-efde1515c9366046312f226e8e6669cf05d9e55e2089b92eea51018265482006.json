@@ -1,0 +1,120 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.id, l.owner_id, l.node_id, l.password_hash IS NOT NULL AS \"needs_password!\", l.may_read, l.may_add,\n                    l.may_download, l.created_at, l.expires_at\n             FROM file_links l\n             JOIN accounts a ON a.id = l.owner_id\n             JOIN tenants t ON t.id = a.tenant_id\n             WHERE l.token_hash = $1 AND t.instance_id = $2 AND a.active AND t.active\n               AND (l.expires_at IS NULL OR l.expires_at > now())",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "owner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "node_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "needs_password!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "may_read",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "may_read"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "may_add",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "may_add"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "may_download",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "may_download"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "file_links",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "efde1515c9366046312f226e8e6669cf05d9e55e2089b92eea51018265482006"
+}

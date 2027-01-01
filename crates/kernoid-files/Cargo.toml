@@ -17,6 +17,7 @@ bytes = "1.12.1"
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 futures-util = { version = "0.3.34", default-features = false }
+kernoid-core = { version = "0.13.3", path = "../../kit/core", features = ["policy"] }
 kernoid-privacy = { version = "0.13.3", path = "../../kit/privacy" }
 kernoid-store = { version = "0.13.3", path = "../kernoid-store" }
 serde_json = "1.0.154"

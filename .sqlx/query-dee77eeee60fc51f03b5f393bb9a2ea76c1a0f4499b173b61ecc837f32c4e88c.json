@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n                 SELECT 1 FROM tenants t WHERE t.id = $1 AND t.active AND t.instance_id = $2\n                   AND (t.id = $3 OR EXISTS (SELECT 1 FROM project_grants g WHERE g.project_id = $4 AND g.tenant_id = t.id))\n               ) AS \"found!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "found!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "dee77eeee60fc51f03b5f393bb9a2ea76c1a0f4499b173b61ecc837f32c4e88c"
+}

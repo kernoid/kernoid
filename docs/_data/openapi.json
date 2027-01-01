@@ -16343,6 +16343,398 @@
         ]
       }
     },
+    "/v1/instance/policies": {
+      "get": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "What the operator allows in every tenant of the instance (needs `instance.read`).",
+        "operationId": "get_v1_instance_policies",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_PolicyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/v1/instance/policies/{name}": {
+      "get": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "One policy of the instance, as it stands (needs `instance.read`).",
+        "operationId": "get_v1_instance_policies_name",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "Sets a policy for every tenant of the instance (needs `instance.manage`): it takes the place of the default, and\ntenants can only be stricter.",
+        "operationId": "put_v1_instance_policies_name",
+        "parameters": [
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "Takes the operator's setting of a policy back: the default holds again (needs `instance.manage`).",
+        "operationId": "delete_v1_instance_policies_name",
+        "parameters": [
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is done."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
+    "/v1/instance/policies/{name}/preview": {
+      "post": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "What a setting would mean for every tenant, without making it (needs `instance.read`).",
+        "operationId": "post_v1_instance_policies_name_preview",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriedPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
     "/v1/instance/primary-domain": {
       "put": {
         "tags": [
@@ -18899,6 +19291,16 @@
               }
             }
           },
+          "403": {
+            "description": "the link does not let people save files, and a browser does not show this one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "description": "no such link or file",
             "content": {
@@ -19656,6 +20058,165 @@
         },
         "security": [
           {}
+        ]
+      }
+    },
+    "/v1/policies/declarations": {
+      "put": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "Declares the policies of a program built on kernoid, in place of those it declared before (a service account's token\nwith the project role `policies`). They are set, shown and logged like kernoid's.",
+        "operationId": "put_v1_policies_declarations",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Declarations"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "It is done."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "description": "another program has the name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/policies/effective": {
+      "get": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "What holds in a tenant or a place of it: kernoid's policies and the program's own (a service account's token with the\nproject role `policies`). The answer has an `ETag`; with `If-None-Match` and `wait` it comes as soon as something\nchanged.",
+        "operationId": "get_v1_policies_effective",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "query",
+            "description": "The tenant: the project's own, or one that was granted it.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "place",
+            "in": "query",
+            "description": "One file store or space of it: `store:<id>` or `space:<id>`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "description": "With `If-None-Match`: waits so many seconds, at most 25, for a change before it answers `304`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "the `ETag` of the answer the program has",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveView"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "nothing changed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
         ]
       }
     },
@@ -29409,6 +29970,156 @@
         ]
       }
     },
+    "/v1/tenant/links": {
+      "get": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "Every link into the files of the tenant's people and drives, and whether it opens (needs `directory.read`).",
+        "operationId": "get_v1_tenant_links",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_TenantLinkView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/v1/tenant/links/{id}": {
+      "delete": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "Removes a link for good, whoever made it (needs `policies.manage`).",
+        "operationId": "delete_v1_tenant_links_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is done."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
     "/v1/tenant/login-policy": {
       "get": {
         "tags": [
@@ -30389,6 +31100,503 @@
         ]
       }
     },
+    "/v1/tenant/policies": {
+      "get": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "What the tenant allows – all of it, or one file store or space –, with what holds and who made it so (needs\n`directory.read`).",
+        "operationId": "get_v1_tenant_policies",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "place",
+            "in": "query",
+            "description": "One file store or space of the tenant instead of all of it: `store:<id of the account or drive>` or `space:<id>`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_PolicyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/v1/tenant/policies/{name}": {
+      "get": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "One policy of the tenant, as it stands (needs `directory.read`).",
+        "operationId": "get_v1_tenant_policies_name",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "place",
+            "in": "query",
+            "description": "One file store or space of the tenant instead of all of it: `store:<id of the account or drive>` or `space:<id>`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "Sets a policy for the tenant or a place of it (needs `policies.manage`). It can only be stricter than what holds\nabove.",
+        "operationId": "put_v1_tenant_policies_name",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "place",
+            "in": "query",
+            "description": "One file store or space of the tenant instead of all of it: `store:<id of the account or drive>` or `space:<id>`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "Takes the tenant's setting of a policy back: what holds above holds (needs `policies.manage`).",
+        "operationId": "delete_v1_tenant_policies_name",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "place",
+            "in": "query",
+            "description": "One file store or space of the tenant instead of all of it: `store:<id of the account or drive>` or `space:<id>`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is done."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
+    "/v1/tenant/policies/{name}/preview": {
+      "post": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "What a setting would mean, without making it: what would hold, and how many links it would touch (needs\n`directory.read`).",
+        "operationId": "post_v1_tenant_policies_name_preview",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "place",
+            "in": "query",
+            "description": "One file store or space of the tenant instead of all of it: `store:<id of the account or drive>` or `space:<id>`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriedPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/ContentTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContent"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
     "/v1/tenant/policy": {
       "put": {
         "tags": [
@@ -30655,6 +31863,70 @@
           {
             "cookie": [],
             "csrf": []
+          }
+        ]
+      }
+    },
+    "/v1/tenant/security": {
+      "get": {
+        "tags": [
+          "policies"
+        ],
+        "summary": "What could be stronger in the tenant, and who has a role there – computed now, sent nowhere (needs\n`directory.read`).",
+        "operationId": "get_v1_tenant_security",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
           }
         ]
       }
@@ -32257,6 +33529,33 @@
           }
         }
       },
+      "AdministratorView": {
+        "type": "object",
+        "required": [
+          "account",
+          "display_name",
+          "roles",
+          "second_factor"
+        ],
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Those through a group, too."
+          },
+          "second_factor": {
+            "type": "boolean"
+          }
+        }
+      },
       "Answer": {
         "type": "object",
         "required": [
@@ -33272,6 +34571,28 @@
         },
         "additionalProperties": false
       },
+      "Declarations": {
+        "type": "object",
+        "description": "What a program declares.",
+        "required": [
+          "program",
+          "policies"
+        ],
+        "properties": {
+          "policies": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "All of them (KPR 0027, 1): `name`, `kind`, `default`, `levels`, `title` and `about` by language, at least `en`."
+          },
+          "program": {
+            "type": "string",
+            "description": "The first part of the names of all its policies: lower-case letters, digits and `_`."
+          }
+        },
+        "additionalProperties": false
+      },
       "DeclareBody": {
         "type": "object",
         "required": [
@@ -33578,6 +34899,25 @@
           "required",
           "forbidden"
         ]
+      },
+      "EffectiveView": {
+        "type": "object",
+        "description": "What holds for a tenant or a place of it, for a program.",
+        "required": [
+          "policies"
+        ],
+        "properties": {
+          "policies": {
+            "type": "object",
+            "description": "kernoid's policies and the program's own, by name.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/HoldsView"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
       },
       "ErasureRecordView": {
         "type": "object",
@@ -34096,6 +35436,50 @@
           }
         }
       },
+      "HintView": {
+        "type": "object",
+        "description": "Something that could be stronger.",
+        "required": [
+          "kind",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many people, links or passwords it is about.",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "description": "`admins_without_factor`, `one_administrator`, `factor_not_required`, `links_without_end`,\n`links_without_password`, `app_passwords`, `unused_accounts` or `forwarding_allowed`."
+          },
+          "policy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The policy that changes it, where there is one."
+          }
+        }
+      },
+      "HoldsView": {
+        "type": "object",
+        "description": "A value that holds, and who made it so.",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`operator`, `tenant` or `place`: the level that made it as strict as it is; null: the default."
+          },
+          "value": {}
+        }
+      },
       "IdpLinkView": {
         "type": "object",
         "required": [
@@ -34494,7 +35878,8 @@
           "id",
           "name",
           "nodeType",
-          "modified"
+          "modified",
+          "shown"
         ],
         "properties": {
           "id": {
@@ -34523,6 +35908,10 @@
               "null"
             ],
             "description": "The directory it is in; none for what the link names."
+          },
+          "shown": {
+            "type": "boolean",
+            "description": "A browser shows it in place (`inline=1`)."
           },
           "size": {
             "type": [
@@ -34588,6 +35977,7 @@
         "required": [
           "node",
           "mayRead",
+          "mayDownload",
           "mayAdd"
         ],
         "properties": {
@@ -34595,9 +35985,13 @@
             "type": "boolean",
             "description": "Files can be added to it (a directory)."
           },
+          "mayDownload": {
+            "type": "boolean",
+            "description": "They can be saved, too; otherwise only what a browser shows is sent."
+          },
           "mayRead": {
             "type": "boolean",
-            "description": "Its contents can be seen and downloaded."
+            "description": "Its contents can be seen."
           },
           "node": {
             "$ref": "#/components/schemas/LinkNodeView",
@@ -36310,6 +37704,101 @@
           }
         }
       },
+      "List_PolicyView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A policy, and how it stands at one level.",
+              "required": [
+                "name",
+                "kind",
+                "default",
+                "levels",
+                "title",
+                "about",
+                "set",
+                "value",
+                "above",
+                "effective"
+              ],
+              "properties": {
+                "about": {
+                  "type": "object",
+                  "description": "What it does and what it does not, by language.",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "propertyNames": {
+                    "type": "string"
+                  }
+                },
+                "above": {
+                  "$ref": "#/components/schemas/HoldsView",
+                  "description": "What holds above this level, and bounds it."
+                },
+                "default": {},
+                "effective": {
+                  "$ref": "#/components/schemas/HoldsView",
+                  "description": "What holds here."
+                },
+                "kind": {
+                  "type": "object",
+                  "description": "What its values are: `type` – `allowed`, `required`, `at_most`, `at_least`, `one_of`, `blocked`, `only` – with\n`unit`, `least` and `most`, or `words`."
+                },
+                "levels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Where it can be set: `operator`, `tenant`, `place`."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "`links.max_days`."
+                },
+                "program": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The program that declared it; null: kernoid."
+                },
+                "set": {
+                  "type": "boolean",
+                  "description": "Whether this level set it."
+                },
+                "title": {
+                  "type": "object",
+                  "description": "What it is called, by language; `en` is always there.",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "propertyNames": {
+                    "type": "string"
+                  }
+                },
+                "value": {
+                  "description": "What this level set; null also where that is no bound."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
       "List_PreferenceView": {
         "type": "object",
         "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
@@ -37766,6 +39255,120 @@
           }
         }
       },
+      "List_TenantLinkView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A link into the files of the tenant.",
+              "required": [
+                "id",
+                "owner",
+                "owner_name",
+                "drive",
+                "directory",
+                "may_read",
+                "may_download",
+                "may_add",
+                "password",
+                "created_by",
+                "created_at",
+                "open"
+              ],
+              "properties": {
+                "closed_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The policy that closes it; null also where it ended as it was made to."
+                },
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "created_by": {
+                  "type": "string"
+                },
+                "directory": {
+                  "type": "boolean",
+                  "description": "It opens a directory, not a file."
+                },
+                "drive": {
+                  "type": "boolean"
+                },
+                "ends_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "Until when it does."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "expires_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "As it was made."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "may_add": {
+                  "type": "boolean"
+                },
+                "may_download": {
+                  "type": "boolean"
+                },
+                "may_read": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The name of what it opens – only in a drive; what people call their own files is not told."
+                },
+                "open": {
+                  "type": "boolean",
+                  "description": "Whether it opens by the policies in force."
+                },
+                "owner": {
+                  "type": "string",
+                  "description": "The account or drive whose files it leads into."
+                },
+                "owner_name": {
+                  "type": "string"
+                },
+                "password": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
       "List_TenantServiceView": {
         "type": "object",
         "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
@@ -38795,6 +40398,19 @@
         },
         "additionalProperties": false
       },
+      "NewPolicy": {
+        "type": "object",
+        "description": "What a policy is set to.",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "description": "As the policy's kind takes it; null for no bound."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewPrivacyHold": {
         "type": "object",
         "required": [
@@ -39559,6 +41175,82 @@
         },
         "additionalProperties": false
       },
+      "PolicyView": {
+        "type": "object",
+        "description": "A policy, and how it stands at one level.",
+        "required": [
+          "name",
+          "kind",
+          "default",
+          "levels",
+          "title",
+          "about",
+          "set",
+          "value",
+          "above",
+          "effective"
+        ],
+        "properties": {
+          "about": {
+            "type": "object",
+            "description": "What it does and what it does not, by language.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "above": {
+            "$ref": "#/components/schemas/HoldsView",
+            "description": "What holds above this level, and bounds it."
+          },
+          "default": {},
+          "effective": {
+            "$ref": "#/components/schemas/HoldsView",
+            "description": "What holds here."
+          },
+          "kind": {
+            "type": "object",
+            "description": "What its values are: `type` – `allowed`, `required`, `at_most`, `at_least`, `one_of`, `blocked`, `only` – with\n`unit`, `least` and `most`, or `words`."
+          },
+          "levels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Where it can be set: `operator`, `tenant`, `place`."
+          },
+          "name": {
+            "type": "string",
+            "description": "`links.max_days`."
+          },
+          "program": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The program that declared it; null: kernoid."
+          },
+          "set": {
+            "type": "boolean",
+            "description": "Whether this level set it."
+          },
+          "title": {
+            "type": "object",
+            "description": "What it is called, by language; `en` is always there.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "value": {
+            "description": "What this level set; null also where that is no bound."
+          }
+        }
+      },
       "PreferenceView": {
         "type": "object",
         "required": [
@@ -39675,6 +41367,33 @@
           },
           "query_id": {
             "type": "string"
+          }
+        }
+      },
+      "PreviewView": {
+        "type": "object",
+        "description": "What a change would mean.",
+        "required": [
+          "before",
+          "after"
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/HoldsView"
+          },
+          "before": {
+            "$ref": "#/components/schemas/HoldsView"
+          },
+          "links": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TouchedView",
+                "description": "What becomes of the links there are; null where the policy is not about links."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -40046,12 +41765,26 @@
             },
             "description": "The parts of the request at fault, where it is not the request as a whole."
           },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The level that says so: `operator`, `tenant` or `place`; absent where it is the default."
+          },
           "permission": {
             "type": [
               "string",
               "null"
             ],
             "description": "The permission the caller lacks (type `forbidden`)."
+          },
+          "policy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The policy that does not allow it (type `policy`)."
           },
           "service": {
             "type": [
@@ -41730,6 +43463,29 @@
         },
         "additionalProperties": false
       },
+      "SecurityView": {
+        "type": "object",
+        "description": "How safe the tenant's settings are.",
+        "required": [
+          "hints",
+          "administrators"
+        ],
+        "properties": {
+          "administrators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdministratorView"
+            },
+            "description": "Who has a role in the tenant, and so may do more than others."
+          },
+          "hints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HintView"
+            }
+          }
+        }
+      },
       "SendingBlockView": {
         "type": "object",
         "description": "An account that may not send.",
@@ -42323,6 +44079,101 @@
           }
         }
       },
+      "TenantLinkView": {
+        "type": "object",
+        "description": "A link into the files of the tenant.",
+        "required": [
+          "id",
+          "owner",
+          "owner_name",
+          "drive",
+          "directory",
+          "may_read",
+          "may_download",
+          "may_add",
+          "password",
+          "created_by",
+          "created_at",
+          "open"
+        ],
+        "properties": {
+          "closed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The policy that closes it; null also where it ended as it was made to."
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/DateTime"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "directory": {
+            "type": "boolean",
+            "description": "It opens a directory, not a file."
+          },
+          "drive": {
+            "type": "boolean"
+          },
+          "ends_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "Until when it does."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "As it was made."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "may_add": {
+            "type": "boolean"
+          },
+          "may_download": {
+            "type": "boolean"
+          },
+          "may_read": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of what it opens – only in a drive; what people call their own files is not told."
+          },
+          "open": {
+            "type": "boolean",
+            "description": "Whether it opens by the policies in force."
+          },
+          "owner": {
+            "type": "string",
+            "description": "The account or drive whose files it leads into."
+          },
+          "owner_name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "boolean"
+          }
+        }
+      },
       "TenantPolicy": {
         "type": "object",
         "required": [
@@ -42480,6 +44331,52 @@
             "description": "`otpauth://` URI for a QR code."
           }
         }
+      },
+      "TouchedView": {
+        "type": "object",
+        "description": "How many links a change touches.",
+        "required": [
+          "closed",
+          "shortened",
+          "narrowed",
+          "opened"
+        ],
+        "properties": {
+          "closed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open now, and closed then.",
+            "minimum": 0
+          },
+          "narrowed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Let people do less.",
+            "minimum": 0
+          },
+          "opened": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Closed now, and open then.",
+            "minimum": 0
+          },
+          "shortened": {
+            "type": "integer",
+            "format": "int64",
+            "description": "End earlier.",
+            "minimum": 0
+          }
+        }
+      },
+      "TriedPolicy": {
+        "type": "object",
+        "description": "What a policy might be set to.",
+        "properties": {
+          "value": {
+            "description": "As for setting it; left out: what taking the setting back would mean."
+          }
+        },
+        "additionalProperties": false
       },
       "TrustBody": {
         "type": "object",

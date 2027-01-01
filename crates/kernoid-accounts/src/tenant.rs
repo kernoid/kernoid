@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::{
     DomainName, IdentityError,
     limits::{LimitScope, MAIL_SENT},
+    policies::Place,
     role::{Assignment, CustomRoles, Permission, Principal, Role},
     services::{Assign, Service, ServicePolicy},
 };
@@ -133,6 +134,23 @@ pub enum TenantEvent {
     /// Its secret was replaced; the secret is in `webhook_endpoints`, sealed.
     #[serde(rename = "tenant.webhook_secret_changed")]
     WebhookSecretChanged { id: Uuid },
+    /// What the tenant allows (KPR 0027), for all of it or for a place of it; a value of `null` is one: no bound.
+    #[serde(rename = "tenant.policy_set")]
+    PolicySet {
+        policy: String,
+        /// Always there, `null` too: versions tell the settings of places by it.
+        #[serde(default)]
+        place: Option<Place>,
+        value: serde_json::Value,
+    },
+    /// The setting taken back: what holds above holds.
+    #[serde(rename = "tenant.policy_removed")]
+    PolicyRemoved {
+        policy: String,
+        /// Always there, `null` too: versions tell the settings of places by it.
+        #[serde(default)]
+        place: Option<Place>,
+    },
 }
 
 fn limit_error(error: limits::LimitError) -> Error {
@@ -218,6 +236,8 @@ pub struct Tenant {
     pub e2e_policy: E2ePolicy,
     pub recovery_key: Option<String>,
     pub webhooks: BTreeSet<Uuid>,
+    /// What the tenant set (KPR 0027), by place and policy.
+    pub policies: BTreeMap<(Option<Place>, String), serde_json::Value>,
 }
 
 /// How a tenant's accounts log in.
@@ -345,6 +365,12 @@ impl Aggregate for Tenant {
                 self.webhooks.remove(&id);
             }
             TenantEvent::WebhookSecretChanged { .. } => {}
+            TenantEvent::PolicySet { policy, place, value } => {
+                self.policies.insert((place, policy), value);
+            }
+            TenantEvent::PolicyRemoved { policy, place } => {
+                self.policies.remove(&(place, policy));
+            }
         }
     }
 }
@@ -625,6 +651,14 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 sqlx::query!("DELETE FROM tenant_roles WHERE tenant_id = $1 AND name = $2", id, role.as_str())
                     .execute(&mut *connection)
                     .await?;
+            }
+            TenantEvent::PolicySet { policy, place, value } => {
+                let of = (event.aggregate.instance_id, Some(id));
+                crate::policies::store(&mut *connection, of, place, &policy, Some(value), event.created_at).await?;
+            }
+            TenantEvent::PolicyRemoved { policy, place } => {
+                let of = (event.aggregate.instance_id, Some(id));
+                crate::policies::store(&mut *connection, of, place, &policy, None, event.created_at).await?;
             }
             // Written by the command, which holds the token's hash.
             TenantEvent::ScimTokenAdded { .. } => {}

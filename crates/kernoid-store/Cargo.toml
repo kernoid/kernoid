@@ -23,6 +23,8 @@ getrandom = "0.4.3"
 kernoid-config = { version = "0.13.3", path = "../kernoid-config" }
 # The kit's one sealing (XChaCha20-Poly1305, its STREAM construction): content and secrets under the main and tenant keys.
 kernoid-crypt = { version = "0.13.3", path = "../../kit/crypt", default-features = false, features = ["seal", "secret"] }
+# What an administration allows (KPR 0027): the rules, computed from what `policies` reads.
+kernoid-core = { version = "0.13.3", path = "../../kit/core", features = ["policy"] }
 # Object storage through the kit's own client (in memory, S3) – no object_store.
 kernoid-blob = { version = "0.13.3", path = "../../kit/blob", features = ["s3"] }
 # The form of erasable members of events (KPR 0020, 2.2).

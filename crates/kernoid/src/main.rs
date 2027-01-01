@@ -48,6 +48,7 @@ async fn main() -> error::Result<ExitCode> {
     }
     let config = Arc::new(Config::load(cli.config.as_deref()).context("loading the configuration")?);
     kernoid_server::trust_ca_roots(&config).context("outbound.ca_roots")?;
+    kernoid_server::refuse_leaked_passwords(&config).context("login.leaked_passwords")?;
     let traces = init_logging(&config)?;
     let result = cli::run(&config, cli.command).await;
     if let Some(traces) = traces {

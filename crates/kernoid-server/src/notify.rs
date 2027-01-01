@@ -52,6 +52,8 @@ pub const LINK_ARRIVALS: &str = "link.arrivals";
 pub const PASSWORD_SET: &str = "account.password_set";
 /// kernoid's kind for a webhook whose receiver takes nothing any more (KPR 0024, 3).
 pub const WEBHOOK_PAUSED: &str = "webhook.paused";
+/// Somebody else changed what the administration allows (KPR 0027, 3).
+pub const POLICY_CHANGED: &str = "policy.changed";
 /// kernoid's kind for a connected service that needs its administrators (KPR 0023, 9).
 pub const SERVICE_STOPPED: &str = "scim_target.stopped";
 /// kernoid's kind for an alert of a task with the action `email` (KPR 0004, 15).
@@ -108,6 +110,20 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
         ]
         .into(),
     };
+    let policy_changed = KindSpec {
+        name: POLICY_CHANGED.into(),
+        title: title("Somebody changed a policy you administer", "Jemand hat eine Regel geändert, die Sie verwalten"),
+        channels: [Channel::Push, Channel::Mail].into(),
+        delivery: Cadence::Now,
+        urgency: Urgency::Normal,
+        may_be_mandatory: false,
+        security: false,
+        group: [
+            ("en".to_owned(), "{n} notices of changed policies".to_owned()),
+            ("de".to_owned(), "{n} Hinweise auf geänderte Regeln".to_owned()),
+        ]
+        .into(),
+    };
     let service_stopped = KindSpec {
         name: SERVICE_STOPPED.into(),
         title: title("A connected service needs you", "Ein angebundener Dienst braucht Sie"),
@@ -137,7 +153,7 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
         ]
         .into(),
     };
-    vec![link_arrivals, password_set, webhook_paused, service_stopped, task_alert]
+    vec![link_arrivals, password_set, webhook_paused, policy_changed, service_stopped, task_alert]
 }
 
 /// Accounts of kernoid as recipients: the recipient is the account's id.
@@ -486,7 +502,7 @@ impl Refusal {
 }
 
 /// The bearer token of a program's request, asked for before its body is read.
-pub(crate) struct ProgramToken(String);
+pub(crate) struct ProgramToken(pub(crate) String);
 
 impl<S: Send + Sync> axum::extract::FromRequestParts<S> for ProgramToken {
     type Rejection = Response;

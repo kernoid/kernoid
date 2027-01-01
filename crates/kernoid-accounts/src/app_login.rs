@@ -76,9 +76,9 @@ async fn alive(connection: &mut PgConnection, which: AppLogins) -> std::result::
            JOIN auth_requests r ON r.id = k.family
            JOIN applications p ON p.id = r.application_id
            JOIN accounts a ON a.id = k.account_id
-           LEFT JOIN sessions s ON s.id = k.session_id
+           LEFT JOIN live_sessions s ON s.id = k.session_id
            WHERE k.used_at IS NULL AND k.expires_at > now()
-             AND (k.offline OR (s.terminated_at IS NULL AND s.expires_at > now()))
+             AND (k.offline OR s.ends_at > now())
              AND ($1::uuid IS NULL OR k.instance_id = $1)
              AND ($2::uuid IS NULL OR a.tenant_id = $2)
              AND ($3::uuid IS NULL OR k.account_id = $3)

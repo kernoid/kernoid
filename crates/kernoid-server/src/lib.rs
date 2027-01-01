@@ -52,7 +52,6 @@ mod mail_admin;
 pub mod mail_dns;
 #[cfg(feature = "data")]
 mod mail_settings;
-mod media_type;
 pub mod metrics;
 mod mfa;
 mod module_sessions;
@@ -60,6 +59,7 @@ pub mod notify;
 mod oidc;
 mod openapi;
 mod password_link;
+mod policies;
 pub mod privacy;
 mod problem;
 mod registration;
@@ -141,6 +141,11 @@ pub fn trust_ca_roots(config: &kernoid_config::Config) -> Result<(), kernoid_htt
         Some(file) => kernoid_http::tls::trust(kernoid_http::tls::roots(file)?),
         None => Ok(()),
     }
+}
+
+/// Has the process refuse new passwords that are in the list of `login.leaked_passwords`.
+pub fn refuse_leaked_passwords(config: &kernoid_config::Config) -> std::io::Result<()> {
+    config.login.leaked_passwords.as_deref().map_or(Ok(()), kernoid_accounts::refuse_leaked)
 }
 
 /// What `services` asks for, as far as this build has it: kernoid-server's Cargo features `mail`, `calendars` and
@@ -613,7 +618,7 @@ fn rest_files() -> OpenApiRouter<AppState> {
 
 /// The REST routes of `services`.
 fn rest_of(services: Services) -> OpenApiRouter<AppState> {
-    let rest = rest().merge(privacy::rest()).merge(limits::rest());
+    let rest = rest().merge(privacy::rest()).merge(limits::rest()).merge(policies::rest());
     #[cfg(feature = "data")]
     let rest = {
         let mut rest = rest;

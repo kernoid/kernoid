@@ -251,6 +251,25 @@ schema, owned by the role of `migrate_url`, before the first start). kernoid's p
 `Session::has_project_role` checks the program's roles. A program that builds kernoid in is AGPL-3.0 as a whole
 ([KPR 0008](https://github.com/kernoid/kernoid/blob/main/kpr/0008-suite-and-building-blocks.md), 11).
 
+### What the administration allows
+
+A program keeps to the [rules]({{ '/administration/' | relative_url }}#rules) of the tenant instead of having settings of its
+own – and adds its own, which administrators then find beside kernoid's, with the same levels, audit log and notices
+([KPR 0027](https://github.com/kernoid/kernoid/blob/main/kpr/0027-policies.md), 7):
+
+- **Declare** with `embedded::Program::policies("todo", vec![…])`: each a `kernoid_core::policy::Declaration` – name
+  (`todo.boards`), kind, which says what is stricter, default, levels, title and a sentence about it by language.
+- **Ask** with `Embedded::policies().at(tenant, place)`: `get` for kernoid's rules, `of` for a declaration of the program's,
+  `links` for what a public link may do. `Policies::changes` tells when to ask again.
+- **Links of the program's own** go through `kernoid_core::policy::links`: `admit` when one is made, `open` each time it is
+  opened – by the server that serves it, as a device that was offline may not have known the newest rule. Which files a
+  browser may show is `kernoid_core::media::shown`.
+
+A program beside kernoid does the same over HTTP, with a service account that holds the project role `policies`:
+`PUT /v1/policies/declarations`, and `GET /v1/policies/effective?tenant=<id>&place=<place>`, whose `ETag` with
+`If-None-Match` and `wait=25` answers as soon as something changed. Without kernoid's accounts there is still
+`kernoid_core::policy` (feature `policy`): `Declaration::resolve` with the program's own levels.
+
 ### The program's brand
 
 People log in to the program, not to kernoid. With a brand, they see the program's:
