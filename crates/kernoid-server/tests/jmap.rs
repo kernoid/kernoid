@@ -1008,6 +1008,90 @@ async fn a_stream_outlasts_errors_of_the_database(pool: PgPool) {
     assert!(end.expect("it ends with the next look").is_none());
 }
 
+/// A WebSocket outlasts the same, and a server that stops does not wait for the next look of its streams.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+#[allow(clippy::disallowed_methods)] // tables that are gone for a while
+async fn a_web_socket_outlasts_errors_of_the_database_and_ends_with_the_server(pool: PgPool) {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+    let (app, app_password) = app(&pool).await;
+    let (token, _) = access_token(&pool, "listens", &["urn:kernoid:data"]).await;
+    let account: uuid::Uuid = sqlx::query_scalar("SELECT id FROM accounts").fetch_one(&pool).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let stop = tokio_util::sync::CancellationToken::new();
+    let (stopped, grace) = (stop.clone().cancelled_owned(), Duration::from_secs(30));
+    let server = tokio::spawn(kernoid_runtime::serve::listener::serve(listener, None, app.clone(), stopped, grace));
+    let mut request = format!("ws://{address}/jmap/ws").into_client_request().unwrap();
+    request.headers_mut().insert("host", HOST.parse().unwrap());
+    request.headers_mut().insert("authorization", token.parse().unwrap());
+    request.headers_mut().insert("sec-websocket-protocol", "jmap".parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let enable = json!({ "@type": "WebSocketPushEnable", "dataTypes": ["Mailbox"] });
+    socket.send(Message::Text(enable.to_string().into())).await.unwrap();
+    assert_eq!(read(&mut socket).await["@type"], "StateChange");
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let request = format!(
+        "GET /jmap/eventsource?types=Mailbox&closeafter=no&ping=0 HTTP/1.1\r\nhost: {HOST}\r\nauthorization: {token}\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut told = Vec::new();
+    while !String::from_utf8_lossy(&told).contains("StateChange") {
+        assert_ne!(stream.read_buf(&mut told).await.unwrap(), 0, "{}", String::from_utf8_lossy(&told));
+    }
+    let run = async |sql: &'static str| {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    };
+
+    run("ALTER TABLE access_tokens RENAME TO access_tokens_gone").await;
+    let create = json!({
+        "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+        "methodCalls": [["Mailbox/set", { "accountId": account, "create": { "n": { "name": "Projects" } } }, "a"]],
+    });
+    let create = Request::post("/jmap/api")
+        .header("host", HOST)
+        .header(header::AUTHORIZATION, basic("alice@firma.de", &app_password))
+        .header("content-type", "application/json")
+        .body(Body::from(create.to_string()))
+        .unwrap();
+    let (status, _, body) = send(&app, create).await;
+    assert!(status == StatusCode::OK && body.contains("\"created\""), "{body}");
+    let quiet = tokio::time::timeout(Duration::from_millis(500), async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Ping(_))) => {}
+                other => break other,
+            }
+        }
+    });
+    let quiet = quiet.await;
+    assert!(quiet.is_err(), "neither told nor ended: {quiet:?}");
+    run("ALTER TABLE access_tokens_gone RENAME TO access_tokens").await;
+    let change = read(&mut socket).await;
+    assert!(change["changed"][account.to_string()]["Mailbox"].is_string(), "{change}");
+
+    // Looks fail at once, after one second and after two more: the next is made after another four.
+    run("ALTER TABLE access_tokens RENAME TO access_tokens_gone").await;
+    kernoid_store::feed::publish(&mut pool.acquire().await.unwrap(), account).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(3_500)).await;
+    let begun = Instant::now();
+    stop.cancel();
+    server.await.unwrap().unwrap();
+    assert!(begun.elapsed() < Duration::from_secs(2), "{:?}", begun.elapsed());
+    stream.read_to_end(&mut told).await.unwrap();
+    assert!(told.ends_with(b"0\r\n\r\n"), "{}", String::from_utf8_lossy(&told));
+    loop {
+        match socket.next().await {
+            Some(Ok(Message::Close(Some(frame)))) => break assert_eq!(u16::from(frame.code), 1001),
+            Some(Ok(Message::Ping(_))) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
 /// A stream ends with the login it was opened with – a session that logged out, a token that was revoked or ran out, an
 /// app password that was removed –, and with no other.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
