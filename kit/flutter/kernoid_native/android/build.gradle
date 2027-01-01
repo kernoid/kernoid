@@ -1,7 +1,7 @@
 // The key store of Android's (KeyStorePlugin.java); the Rust library is built by hook/build.dart.
 
 group 'dev.kernoid.kernoid_native'
-version '0.13.3'
+version '0.14.0'
 
 buildscript {
     repositories {

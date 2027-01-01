@@ -5,7 +5,7 @@
 # with lib/build.dart, which needs the two packages of the Dart team for it.
 name: kernoid_bridge
 description: "The Rust side of kernoid's apps: the kit's SDK, called from Dart"
-version: 0.13.3
+version: 0.14.0
 publish_to: 'none'
 repository: https://github.com/kernoid/kernoid
 

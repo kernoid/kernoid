@@ -7,14 +7,32 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-Upgrading needs nothing but `kernoid migrate`, as always, and the new version. Nothing is stricter by itself, but for new passwords:
-those that are easy to guess are refused (`passwords.refuse_guessable`; the installation can switch it off).
+## [0.14.0] – 2027-01-01
+
+**Update soon – servers, apps and programs on `kernoid-spaces`.** This release makes showing mail and files of others safer, and spaces no
+longer go along with false times. A server is upgraded as always: a backup, `kernoid migrate`, the new version
+([Operations](https://kernoid.dev/operations/#upgrading)). Until then, prefer the normal view of an email to the original one, and
+save files of others instead of opening them in the browser.
+
+Nothing is stricter by itself, but for new passwords: those that are easy to guess are refused
+(`passwords.refuse_guessable`; the installation can switch it off).
 
 **Before programs on `kernoid-spaces` are updated:** if a device of a space ever had a wrong clock, entries can **seem to be missing
 afterwards, those of other members too**. Earlier versions went along with a time far ahead and dated everything after it the
 same way. Such entries are no longer shown until that time has come. Nothing is deleted. A program has to say
 so, above all if it adds something up: every synchronisation names them (`StreamsReport::ahead`), and `Streams::log` gives them.
 Update all devices of a space: an earlier version goes along with false times as before.
+
+**Upgrading a program that builds on the crates:**
+
+1. Take `log(…)?.shown` where the program took the log, and say what is in `held_back`.
+2. If it calls `write_events`: take `seq` and `prev` from `Streams::chain_head`, and the time from `shown` alone.
+3. Give a `match` on `SyncError` an arm for the rest, and do not make a `StreamsReport` by its fields.
+4. Say what `StreamsReport::ahead` names after a synchronisation. For vaults `vault::held_back` says it, for collections
+   `Contents::held_back`, for a folder in step with a vault its `Report::held_back`.
+5. Give `kernoid_client::files::create_link` a `NewLink`.
+
+Each is described under *Changed*.
 
 ### Added
 
@@ -2066,7 +2084,8 @@ Marked `OPEN` in the documentation, among them: public links to files, resumable
 OAUTHBEARER and LDAP, IMAP `SORT` and `THREAD`, a week and a day view, an audit log in the web app, a Kubernetes
 operator – planned for 0.2.
 
-[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.13.3...HEAD
+[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/kernoid/kernoid/compare/v0.13.3...v0.14.0
 [0.13.3]: https://github.com/kernoid/kernoid/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/kernoid/kernoid/compare/v0.13.0...v0.13.2
 [0.13.0]: https://github.com/kernoid/kernoid/compare/v0.12.0...v0.13.0

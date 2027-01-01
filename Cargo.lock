@@ -2191,7 +2191,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2227,7 +2227,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-access"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "kernoid-core",
  "kernoid-crypt",
@@ -2238,7 +2238,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-accounts"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "aws-lc-rs",
  "hickory-resolver",
@@ -2264,7 +2264,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-auth"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -2285,7 +2285,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-blob"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2301,7 +2301,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-codec"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "jiff",
  "thiserror",
@@ -2309,7 +2309,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-config"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "kernoid-runtime",
  "serde",
@@ -2319,7 +2319,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-core"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "getrandom 0.4.3",
  "kernoid-codec",
@@ -2331,7 +2331,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-credentials"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "aws-lc-rs",
  "kernoid-codec",
@@ -2343,7 +2343,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-crypt"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -2371,7 +2371,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-dav"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2394,7 +2394,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-db"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "jiff",
  "rusqlite",
@@ -2407,14 +2407,14 @@ dependencies = [
 
 [[package]]
 name = "kernoid-embed"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "axum",
 ]
 
 [[package]]
 name = "kernoid-files"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2434,7 +2434,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-groupware"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2459,7 +2459,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-http"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "bytes",
  "kernoid-codec",
@@ -2475,7 +2475,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-imap"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "bytes",
  "jiff",
@@ -2497,7 +2497,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-jmap"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2527,7 +2527,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-jobs"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "jiff",
  "kernoid-db",
@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-mail"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2569,11 +2569,11 @@ dependencies = [
 
 [[package]]
 name = "kernoid-markup"
-version = "0.13.3"
+version = "0.14.0"
 
 [[package]]
 name = "kernoid-mime"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "encoding_rs",
  "kernoid-codec",
@@ -2582,7 +2582,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-modules"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "axum",
  "bytes",
@@ -2607,7 +2607,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-passport"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -2643,7 +2643,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-pim"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "jiff",
  "kernoid-codec",
@@ -2652,7 +2652,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-platform"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "axum",
  "bytes",
@@ -2684,7 +2684,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-privacy"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "jiff",
  "kernoid-codec",
@@ -2699,7 +2699,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-relay"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "axum",
  "http-body-util",
@@ -2728,7 +2728,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-runner"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "axum",
  "bytes",
@@ -2747,7 +2747,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-runtime"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "axum",
  "http-body-util",
@@ -2770,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-server"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "async-graphql",
  "async-graphql-axum",
@@ -2832,7 +2832,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-sieve"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "getrandom 0.4.3",
  "kernoid-codec",
@@ -2842,7 +2842,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-smtp"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "aws-lc-rs",
  "bytes",
@@ -2874,7 +2874,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-spaces"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "js-sys",
  "kernoid-blob",
@@ -2892,7 +2892,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-store"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2919,7 +2919,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-web"
-version = "0.13.3"
+version = "0.14.0"
 dependencies = [
  "kernoid-embed",
 ]

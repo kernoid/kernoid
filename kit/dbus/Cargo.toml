@@ -19,5 +19,5 @@ exclude = ["tests/"]
 workspace = true
 
 [dependencies]
-kernoid-codec = { version = "0.13.3", path = "../codec", features = ["percent"] }
+kernoid-codec = { version = "0.14.0", path = "../codec", features = ["percent"] }
 thiserror = "2.0.21"

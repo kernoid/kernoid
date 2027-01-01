@@ -3,7 +3,7 @@
 The version is kernoid's: use the one that goes with the kernoid your app talks to. What changes in kernoid itself is in
 [its changelog](https://github.com/kernoid/kernoid/blob/main/CHANGELOG.md).
 
-## Unreleased
+## 0.14.0 – 2027-01-01
 
 - `Problem.policy`: the rule of the administration that does not allow something, such as `links.allowed`.
 
