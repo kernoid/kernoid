@@ -6,7 +6,7 @@
 //! writing offline while someone is removed; a break while sending (KPR 0012, 11). Without `KERNOID_TEST_RELAY` it does
 //! nothing.
 
-use kernoid_core::{Bytes, SpaceId, base64url, from_base64url, to_root};
+use kernoid_core::{Bytes, SpaceId, base64url, from_base64url, from_root, to_root};
 use kernoid_crypt::{
     Domain,
     pq::HybridKeys,
@@ -218,6 +218,43 @@ impl Raw {
         }
         self.transport.send(method, &format!("{}{path}", self.relay), &headers, body).unwrap().0
     }
+}
+
+/// A request to join stays the one the device made.
+#[test]
+fn a_request_to_join_is_the_devices_own() {
+    let Some(url) = relay() else { return };
+    let mut laptop = device("alice-laptop9");
+    let (space, _code) = laptop.found(&url, None, Some("Laptop"), Some("Alice")).unwrap();
+    let space_stream = laptop.space_stream(&space).unwrap();
+    laptop.write(&space, &space_stream, &json!({"kind": "note", "title": "Welcome"})).unwrap();
+
+    let requests = format!("/v2/spaces/{space}/requests");
+    let invitation = laptop.invite(&space, false).unwrap();
+    let wire = Wire::new();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (seen, to) = (asked.clone(), requests.clone());
+    wire.does(move |_, url, body| {
+        if url.ends_with(&to) {
+            *seen.lock().unwrap() = body.to_vec();
+        }
+        Do::Pass
+    });
+    let mut phone =
+        Streams::with_transport(D, "alice-phone9".parse().unwrap(), Store::in_memory().unwrap(), wire.clone());
+    phone.join(&invitation, Some("Phone"), None).unwrap();
+
+    let other = Raw { keys: HybridKeys::generate(D), relay: url.clone(), transport: default_transport() };
+    let made: Joining = from_root(&asked.lock().unwrap()).unwrap();
+    let receiving = Bytes(other.keys.receiving().0.clone());
+    let changed = Joining::new(&invited(&invitation).0, Device { receiving, ..made.device.clone() }, None);
+    assert_eq!(other.send("POST", &requests, None, Some(to_root(&changed).unwrap())), 401);
+
+    assert_eq!(laptop.sync(&space).unwrap().added, [made.device.id]);
+    let roster = laptop.roster(&space).unwrap();
+    assert_eq!(roster.device(&made.device.id).unwrap().receiving, made.device.receiving);
+    phone.sync(&space).unwrap();
+    assert_eq!(titles(&phone, &space, &space_stream), ["Welcome"]);
 }
 
 /// The parts of an invitation: the secret and the hash of the roster's first record.

@@ -9,7 +9,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [0.14.0] – 2027-01-01
 
-**Update soon – servers, apps and programs on `kernoid-spaces`.** This release makes showing mail and files of others safer, and spaces no
+**Update soon – servers, relays, apps and programs on `kernoid-spaces`.** This release makes showing mail and files of others safer, and spaces no
 longer go along with false times. A server is upgraded as always: a backup, `kernoid migrate`, the new version
 ([Operations](https://kernoid.dev/operations/#upgrading)). Until then, prefer the normal view of an email to the original one, and
 save files of others instead of opening them in the browser.
@@ -101,6 +101,17 @@ Each is described under *Changed*.
 - **A relay for tests beside encrypted stores** (`kernoid_relay::testing::start`): `kernoid_db::sqlite::SqliteDb::open` and `in_memory`,
   which it uses, start SQLite the same way. A test no longer has to call `start_sqlite` before. The feature `sqlite` of
   `kernoid-db` therefore takes `rusqlite`, too; both use the same SQLite, as before.
+
+### Security
+
+- **A relay takes a request to join a space only with the signature of the device that asks**, and only that device replaces it. Every
+  relay should be updated: a kernoid server, `kernoid-relay` by itself and programs that serve one. Apps need nothing for it: they
+  sign these requests already.
+  **Look at spaces there are as well:** a device that was let in but never got to read – its app says "no key 0 for this device" or
+  "the roster gives this person a key this device did not make" – has to be removed from the space by another device, and invited
+  again; a person who came in with it is removed as a person. The update alone does not make up for it. What is written
+  after the removal has new keys (`Streams::remove_device` or `remove_person`, then `renew` for a stream nothing is written to soon). The
+  device itself forgets the space before it joins again (`Streams::forget`).
 
 ## [0.13.3] – 2026-12-31
 

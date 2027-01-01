@@ -232,6 +232,60 @@ async fn an_open_relay_lets_anyone_found_and_devices_ask_to_join(relay: Setup) {
     assert_eq!(serde_json::from_slice::<Value>(&waiting).unwrap().as_array().map(Vec::len), Some(1));
 }
 
+on_each!(a_device_asks_to_join_for_itself);
+async fn a_device_asks_to_join_for_itself(relay: Setup) {
+    let (laptop, phone, other) = (HybridKeys::generate(D), HybridKeys::generate(D), HybridKeys::generate(D));
+    let founding = relay.found(&laptop, None).await;
+    let requests = path("kernoid", "requests");
+    let call = |keys| Call { keys: Some(keys), ..Call::default() };
+    let of_phone = Device::new(&phone, founding.person.clone(), "phone".parse().unwrap(), None);
+    let asks = |device: &Device| to_root(&Joining::new(&[1; 16], device.clone(), None)).unwrap();
+    let waiting = async || {
+        let (status, waiting) = relay.send("GET", &requests, call(&laptop), vec![]).await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_slice::<Vec<Value>>(&waiting).unwrap()
+    };
+    let value = |body: &[u8]| serde_json::from_slice::<Value>(body).unwrap();
+
+    // Without a signature, or with another device's – be it one of the space –, nothing is taken.
+    let first = asks(&of_phone);
+    for keys in [None, Some(&other), Some(&laptop)] {
+        let answer = relay.send("POST", &requests, Call { keys, ..Call::default() }, first.clone()).await;
+        assert_eq!(answer.0, StatusCode::UNAUTHORIZED);
+    }
+    assert!(waiting().await.is_empty());
+    assert_eq!(relay.send("POST", &requests, call(&phone), first.clone()).await.0, StatusCode::CREATED);
+
+    // Nor does anyone else replace what waits.
+    let changed = Device { receiving: Bytes(other.receiving().0.clone()), ..of_phone.clone() };
+    let renamed =
+        Device { id: of_phone.id, ..Device::new(&other, founding.person.clone(), of_phone.device.clone(), None) };
+    for body in [asks(&changed), asks(&renamed)] {
+        for keys in [None, Some(&other), Some(&laptop)] {
+            let answer = relay.send("POST", &requests, Call { keys, ..Call::default() }, body.clone()).await;
+            assert_eq!(answer.0, StatusCode::UNAUTHORIZED);
+        }
+    }
+    // A signature is over the body, and of the relay's time.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let body = asks(&changed);
+    for (signed, time, clock) in [(&first, now, false), (&body, now - 3600, true)] {
+        let signed = Signed { method: "POST", path: &requests, body: signed, read: None, write: None };
+        let request = Request::builder().method("POST").uri(&requests);
+        let request = request.header("authorization", request_signature(D, &phone, &signed, time));
+        let answer = relay.app.clone().oneshot(request.body(Body::from(body.clone())).unwrap()).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+        let answer = value(&answer.into_body().collect().await.unwrap().to_bytes());
+        assert_eq!(answer["code"] == "clock", clock, "{answer}");
+    }
+    assert_eq!(waiting().await, [value(&first)]);
+
+    // The device itself asks anew.
+    let again = asks(&Device { name: Some("Phone".into()), ..of_phone });
+    assert_eq!(relay.send("POST", &requests, call(&phone), again.clone()).await.0, StatusCode::CREATED);
+    assert_eq!(waiting().await, [value(&again)]);
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn large_originals_go_to_object_storage_and_leave_with_their_space(pool: PgPool) {
     let relay = setup(&pool).await;

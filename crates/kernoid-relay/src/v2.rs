@@ -15,7 +15,7 @@
 //! | `POST follow` | `[{stream, after, read}]` → what is new in each |
 //! | `PUT`/`GET streams/{stream}/originals/{hash}` | an original (write / read token) |
 //! | `DELETE streams/{stream}` | a stream with what it holds (`purge`, write token) |
-//! | `POST requests` / `GET requests` | requests to join – open / for devices with `members` |
+//! | `POST requests` / `GET requests` | requests to join – signed by the device that asks / for devices of the space |
 //!
 //! Tokens travel in `kernoid-read` and `kernoid-write` (base64url); the relay compares their SHA-256. Whatever
 //! writes into a stream – a record, an original, its removal – shows the write token of its **latest** generation: a
@@ -212,10 +212,7 @@ impl Relay {
         body: &[u8],
         permission: Option<Permission>,
     ) -> Result<(Roster, Device), RelayError> {
-        let header = headers
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .ok_or_else(|| refused(StatusCode::UNAUTHORIZED, "a signed request is needed"))?;
+        let header = authorization(headers)?;
         let path = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
         let roster = self.roster(None, domain, space).await?;
         let token = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
@@ -225,12 +222,8 @@ impl Relay {
         let Some(device) = verify_request(&roster, header, &request, now).cloned() else {
             // The time first: until it is right, nothing can be said about the device.
             return Err(match parse_request(domain, header) {
-                Some((_, time, _)) if now.abs_diff(time) > REQUEST_SKEW => {
-                    refused(StatusCode::UNAUTHORIZED, "this device's clock is wrong: not signed at the relay's time")
-                        .with(Code::Clock { now })
-                }
-                Some((id, ..)) if roster.device(&id).is_none() => removed(),
-                _ => refused(StatusCode::UNAUTHORIZED, "the signature is not one of this request"),
+                Some((id, time, _)) if now.abs_diff(time) <= REQUEST_SKEW && roster.device(&id).is_none() => removed(),
+                _ => not_signed(domain, header, now),
             });
         };
         if device.is_over(now) {
@@ -448,6 +441,23 @@ impl Relay {
             }
             at_once = if read < READ_AT_ONCE { at_once.saturating_mul(4) } else { FIRST_READ };
         }
+    }
+}
+
+/// What a request is signed with.
+fn authorization(headers: &HeaderMap) -> Result<&str, RelayError> {
+    let header = headers.get("authorization").and_then(|v| v.to_str().ok());
+    header.ok_or_else(|| refused(StatusCode::UNAUTHORIZED, "a signed request is needed"))
+}
+
+/// Why a signature is not taken, the device aside: made at another time than the relay's, or not over this request.
+fn not_signed(domain: Domain, header: &str, now: u64) -> RelayError {
+    match parse_request(domain, header) {
+        Some((_, time, _)) if now.abs_diff(time) > REQUEST_SKEW => {
+            refused(StatusCode::UNAUTHORIZED, "this device's clock is wrong: not signed at the relay's time")
+                .with(Code::Clock { now })
+        }
+        _ => refused(StatusCode::UNAUTHORIZED, "the signature is not one of this request"),
     }
 }
 
@@ -1069,14 +1079,25 @@ async fn remove_stream(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// A request to join, signed by the device it is of: only that device asks for itself, and only it replaces its request.
 async fn add_request(
     State(relay): State<Relay>,
     Path((scheme, space)): Path<(String, String)>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, RelayError> {
     let space = space_id(&space)?;
-    relay.held(&scheme, &space).await?;
+    let (domain, _) = relay.held(&scheme, &space).await?;
+    let header = authorization(&headers)?;
     let request: Joining = from_root(&body).map_err(|e| bad(e.to_string()))?;
+    let path = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
+    let signed = Request { method: method.as_str(), path, body: &body, read: None, write: None };
+    let now = now();
+    if !signed_request(domain, &request.device, header, &signed, now) {
+        return Err(not_signed(domain, header, now));
+    }
     let canonical = canonical(&request, tables::JOINING)?;
     let requests = of("relay_requests");
     relay.remove_expired_requests().await?;
