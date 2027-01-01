@@ -6,7 +6,7 @@
 //!
 //! | Request | |
 //! |---|---|
-//! | `GET roster?after={seq}` | the roster's records after `seq` – for a device of the space, or one that asked to join |
+//! | `GET roster?after={seq}` | the roster's records after `seq` – for a device of the space; none for one that waits to join |
 //! | `POST roster` | the next record (`201`, `409` when it does not follow, `403` when not valid); record 0 founds the space |
 //! | `PUT streams/{stream}` | a new stream with its first generation's token hashes (`write`) – not a person's: those the roster makes |
 //! | `POST streams/{stream}/generations` | the next generation's token hashes (`write`, write token of the last one) |
@@ -524,12 +524,17 @@ async fn roster(
         }
         Err(error) => return Err(error),
     };
-    // The roster names the space's persons and devices: it is for them, and for a device that asked to join – which
-    // must see whether it was taken in.
-    if let Err(error) = relay.device(domain, &space, &headers, &method, &uri, &[], None).await
-        && !relay.asked_to_join(domain, &space, &headers, &method, &uri).await?
-    {
-        return Err(error);
+    // The roster names the space's persons and devices, and is for them alone. A device that asked to join learns whether
+    // it was taken in: nothing while it waits, the roster once it is in it, a refusal when its request is gone.
+    if let Err(error) = relay.device(domain, &space, &headers, &method, &uri, &[], None).await {
+        if !matches!(error.code, Some(Code::Removed)) {
+            return Err(error);
+        }
+        if relay.asked_to_join(domain, &space, &headers, &method, &uri).await? {
+            return Ok(Json(Vec::new()));
+        }
+        // Taken in between the two looks, its request is gone as well: that is not a refusal.
+        relay.device(domain, &space, &headers, &method, &uri, &[], None).await?;
     }
     let after = op::above("seq", query.after.unwrap_or(-1));
     let rows = relay.db.find(of_space("relay_roster", space.as_str()).when(after).read(&["canonical"])).await?;

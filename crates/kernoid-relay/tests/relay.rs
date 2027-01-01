@@ -16,8 +16,8 @@ use kernoid_crypt::{
     Domain,
     pq::HybridKeys,
     stream::{
-        Device, Founding, Joining, READ_HEADER, Request as Signed, StreamId, StreamKey, Token, WRITE_HEADER, found,
-        request_signature, token_hash,
+        Device, Founding, Joining, READ_HEADER, Request as Signed, Roster, RosterRecord, StreamId, StreamKey, Token,
+        WRITE_HEADER, found, person_key, request_signature, token_hash,
     },
 };
 use kernoid_privacy::holder::{Holder, Scope, Subject};
@@ -216,7 +216,7 @@ async fn an_open_relay_lets_anyone_found_and_devices_ask_to_join(relay: Setup) {
     );
     assert_eq!(relay.relay.spaces(relay.founder.tenant).await.unwrap()[0].founder, None);
 
-    // A device that asked to join may read the roster – to see whether it was taken in – and nothing else.
+    // A device that asked to join learns that it waits, and nothing else.
     let device = Device::new(&phone, founding.person.clone(), "phone".parse().unwrap(), None);
     let joining = Joining::new(&[1; 16], device, None);
     let requests = path("kernoid", "requests");
@@ -225,11 +225,90 @@ async fn an_open_relay_lets_anyone_found_and_devices_ask_to_join(relay: Setup) {
     assert_eq!(relay.send("GET", &read, call(&phone), vec![]).await.0, StatusCode::UNAUTHORIZED);
     let (status, answer) = relay.send("POST", &requests, call(&phone), to_root(&joining).unwrap()).await;
     assert!(status.is_success(), "{status} {}", String::from_utf8_lossy(&answer));
-    assert_eq!(relay.send("GET", &read, call(&phone), vec![]).await.0, StatusCode::OK);
+    assert_eq!(relay.send("GET", &read, call(&phone), vec![]).await, (StatusCode::OK, b"[]".to_vec()));
     assert_eq!(relay.send("GET", &requests, call(&phone), vec![]).await.0, StatusCode::UNAUTHORIZED);
     let (status, waiting) = relay.send("GET", &requests, call(&laptop), vec![]).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(serde_json::from_slice::<Value>(&waiting).unwrap().as_array().map(Vec::len), Some(1));
+}
+
+on_each!(a_device_that_waits_reads_nothing_of_a_space);
+async fn a_device_that_waits_reads_nothing_of_a_space(relay: Setup) {
+    let (laptop, phone) = (HybridKeys::generate(D), HybridKeys::generate(D));
+    let founding = relay.found(&laptop, Some("Ada".into())).await;
+    let call = |keys| Call { keys: Some(keys), ..Call::default() };
+    let roster = path("kernoid", "roster");
+    let read = async |keys, after: i64| {
+        let (status, answer) = relay.send("GET", &format!("{roster}?after={after}"), call(keys), vec![]).await;
+        (status, serde_json::from_slice::<Value>(&answer).unwrap())
+    };
+
+    // Anyone may ask who knows the space's identity: an invented request shows nothing, wherever it begins to read.
+    let device = Device::new(&phone, founding.person.clone(), "phone".parse().unwrap(), None);
+    let asks = to_root(&Joining::new(&[9; 16], device.clone(), None)).unwrap();
+    assert_eq!(relay.send("POST", &path("kernoid", "requests"), call(&phone), asks).await.0, StatusCode::CREATED);
+    for after in [-5, -1, 0, 1, 100] {
+        assert_eq!(read(&phone, after).await, (StatusCode::OK, json!([])), "{after}");
+    }
+    let (stream, key) = (StreamId::generate(), StreamKey::generate());
+    let space_read = || Some(founding.space_key.token_text(D, Token::Read, &founding.space_stream, 0));
+    let records = format!("streams/{}/records?after=0", founding.space_stream);
+    let follow = json!([{ "stream": founding.space_stream, "after": 0, "read": space_read() }]).to_string();
+    let original = format!("streams/{}/originals/{}", founding.space_stream, Sha256Hash::of(b"x"));
+    for (method, what, body) in [
+        ("GET", "requests", vec![]),
+        ("GET", &records, vec![]),
+        ("GET", &original, vec![]),
+        ("POST", "follow", follow.into_bytes()),
+        ("PUT", &format!("streams/{stream}"), tokens(&key, &stream)),
+        ("DELETE", &format!("streams/{}", founding.space_stream), vec![]),
+    ] {
+        let call = Call { keys: Some(&phone), read: space_read(), ..Call::default() };
+        let (status, answer) = relay.send(method, &path("kernoid", what), call, body).await;
+        let answer = String::from_utf8(answer).unwrap();
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {what}: {answer}");
+        assert!(!answer.contains("Ada") && !answer.contains("laptop"), "{answer}");
+    }
+
+    // Let in, it reads all of it, from wherever it asks.
+    let mut known = Roster::new(D, space());
+    known.apply(founding.record.clone()).unwrap();
+    let seals = person_key(D, &space(), &founding.person, 0, &founding.person_seed, None, &[&device]).unwrap();
+    let record = RosterRecord { add_devices: vec![device], person_keys: vec![seals], ..RosterRecord::blank(&space()) };
+    let record = known.next(record).sign(&laptop);
+    let (status, answer) = relay.send("POST", &roster, call(&laptop), to_root(&record).unwrap()).await;
+    assert_eq!(status, StatusCode::CREATED, "{}", String::from_utf8_lossy(&answer));
+    for (after, records) in [(-1, 2), (0, 1), (1, 0)] {
+        let (status, answer) = read(&phone, after).await;
+        assert_eq!((status, answer.as_array().unwrap().len()), (StatusCode::OK, records), "{after}");
+    }
+}
+
+/// A request that is over is not one that waits: the device is refused.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_request_that_is_gone_is_told_from_one_that_waits(pool: PgPool) {
+    let relay = setup(&pool).await;
+    let (laptop, phone) = (HybridKeys::generate(D), HybridKeys::generate(D));
+    let founding = relay.found(&laptop, None).await;
+    let call = || Call { keys: Some(&phone), ..Call::default() };
+    let device = Device::new(&phone, founding.person.clone(), "phone".parse().unwrap(), None);
+    let asks = to_root(&Joining::new(&[1; 16], device, None)).unwrap();
+    let (requests, read) = (path("kernoid", "requests"), format!("{}?after=-1", path("kernoid", "roster")));
+    for removed in [false, true] {
+        assert_eq!(relay.send("POST", &requests, call(), asks.clone()).await.0, StatusCode::CREATED);
+        assert_eq!(relay.send("GET", &read, call(), vec![]).await, (StatusCode::OK, b"[]".to_vec()));
+        if removed {
+            sqlx::query!("DELETE FROM relay_requests").execute(&pool).await.unwrap();
+        } else {
+            sqlx::query!("UPDATE relay_requests SET received_at = now() - interval '25 hours'")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let (status, answer) = relay.send("GET", &read, call(), vec![]).await;
+        let answer: Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!((status, &answer["code"]), (StatusCode::UNAUTHORIZED, &json!("removed")), "{removed}");
+    }
 }
 
 on_each!(a_device_asks_to_join_for_itself);

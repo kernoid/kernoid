@@ -345,7 +345,7 @@ impl<B: StreamBackend> Streams<B> {
     ) -> Result<StreamsReport, SyncError> {
         let recovery = HybridKeys::from_seed(self.domain, code.0);
         let client = Client::new(&self.transport, relay, self.domain, &recovery);
-        let roster = self.fetch_roster(&client, space, &Roster::new(self.domain, space.clone()), None)?;
+        let roster = self.fetch_roster(&client, space, &Roster::new(self.domain, space.clone()), None, false)?;
         let rdevice = roster
             .device(&recovery.verifying().id())
             .cloned()

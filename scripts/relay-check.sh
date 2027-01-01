@@ -42,11 +42,12 @@ sql() {
 cargo build --locked --manifest-path "$root/Cargo.toml" -p kernoid-relay --no-default-features --features program \
     --bin kernoid-relay
 
-# check NAME COMMAND…: the suites against the relay the command serves.
+# check NAME COMMAND…: the suites against the relay the command serves. They ask faster than one address may.
 check() {
     local what=$1
     shift
     KERNOID_RELAY__FOUNDING=anyone KERNOID_RELAY__HTTP__LISTEN="127.0.0.1:$port" \
+        KERNOID_RELAY__LIMITS__REQUESTS_PER_SECOND=0 \
         "$@" >"$work/relay.log" 2>&1 &
     server=$!
     for _ in $(seq 1 60); do

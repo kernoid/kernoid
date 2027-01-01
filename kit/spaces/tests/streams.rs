@@ -1572,6 +1572,65 @@ fn an_invitation_is_good_for_a_day() {
     assert!(carol.sync(&space).unwrap().waiting);
 }
 
+/// Relays of 0.14.0 and earlier handed the roster to a device that waits, later ones hand it nothing: with what it has of it
+/// from before, it goes on waiting when its relay is updated, and comes in.
+#[test]
+fn a_device_that_waits_goes_on_when_its_relay_is_updated() {
+    let Some(url) = relay() else { return };
+    for new_person in [false, true] {
+        let mut house = House::new(&url);
+        let space = house.space.clone();
+        let wire = Wire::new();
+        let mut carol =
+            Streams::with_transport(D, "carol-phone".parse().unwrap(), Store::in_memory().unwrap(), wire.clone());
+        let invitation = house.laptop.invite(&space, new_person).unwrap();
+        carol.join(&invitation, None, new_person.then_some("Carol")).unwrap();
+        assert!(carol.sync(&space).unwrap().waiting);
+        assert!(carol.roster(&space).unwrap().records().is_empty());
+
+        let records = house.laptop.roster(&space).unwrap().records().to_vec();
+        let root = |record| serde_json::from_slice::<serde_json::Value>(&to_root(record).unwrap()).unwrap();
+        let all = json!(records.iter().map(root).collect::<Vec<_>>());
+        wire.does(move |method, _, _| if method == "GET" { Do::Say(200, all.clone()) } else { Do::Pass });
+        assert!(carol.sync(&space).unwrap().waiting);
+        let known = carol.roster(&space).unwrap().records().len();
+        assert!(known > 1);
+
+        wire.passes();
+        for _ in 0..2 {
+            assert!(carol.sync(&space).unwrap().waiting);
+            assert_eq!(carol.waiting().unwrap(), std::slice::from_ref(&space));
+            assert_eq!(carol.roster(&space).unwrap().records().len(), known);
+        }
+        assert_eq!(house.laptop.sync(&space).unwrap().added.len(), 1);
+        assert!(!carol.sync(&space).unwrap().waiting);
+        assert_eq!(titles(&carol, &space, &house.folder), ["one"]);
+
+        // In the space, a relay that has nothing of the roster is behind, as before.
+        wire.does(move |method, _, _| if method == "GET" { Do::Say(200, json!([])) } else { Do::Pass });
+        let error = carol.sync(&space).unwrap_err();
+        assert!(matches!(&error, SyncError::RelayBehind(streams) if streams.is_empty()), "{error}");
+    }
+}
+
+/// A roster that does not begin as the invitation says is refused when the device is let in.
+#[test]
+fn a_roster_of_another_space_is_refused_on_coming_in() {
+    let Some(url) = relay() else { return };
+    let (mut house, other) = (House::new(&url), House::new(&url));
+    let space = house.space.clone();
+    let invitation = house.laptop.invite(&space, true).unwrap();
+    let founding = base64url(&other.laptop.roster(&other.space).unwrap().founding().unwrap().0);
+    let (rest, _) = invitation.rsplit_once('.').unwrap();
+    let mut carol = device("carol-phone");
+    carol.join(&format!("{rest}.{founding}"), None, Some("Carol")).unwrap();
+    assert!(carol.sync(&space).unwrap().waiting);
+    assert_eq!(house.laptop.sync(&space).unwrap().added.len(), 1);
+    let error = carol.sync(&space).unwrap_err();
+    assert!(error.to_string().contains("not the one of the space"), "{error}");
+    assert!(carol.roster(&space).unwrap().records().is_empty());
+}
+
 #[test]
 fn asking_to_join_goes_on_after_a_break() {
     let Some(url) = relay() else { return };

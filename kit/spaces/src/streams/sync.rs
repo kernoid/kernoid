@@ -125,18 +125,23 @@ impl<B: StreamBackend> Streams<B> {
 
     /// Reads the roster's new records from the relay, checks them on top of `roster` and returns the result. The last
     /// one known is asked for again: a relay without it is behind this device ([`SyncError::RelayBehind`]). With
-    /// `founding`, the roster must begin with the record of that hash: what this device knows the space by.
+    /// `founding`, the roster must begin with the record of that hash: what this device knows the space by. To a device
+    /// that `waits` to be let in the relay hands nothing, whatever it has of the roster from relays of 0.14.0 and earlier.
     pub(super) fn fetch_roster(
         &self,
         client: &Client<'_>,
         space: &SpaceId,
         roster: &Roster,
         founding: Option<&str>,
+        waits: bool,
     ) -> Result<Roster, SyncError> {
         let after = (roster.records().len() as i64 - 2).max(-1);
         let records: Vec<Value> =
             client.json("GET", &format!("/v2/spaces/{space}/roster?after={after}"), Tokens::default(), None)?;
         let mut roster = roster.clone();
+        if waits && records.is_empty() {
+            return Ok(roster);
+        }
         let mut records = records.into_iter();
         if let Some(last) = roster.records().last() {
             let again = records.next().and_then(|record| from_root::<RosterRecord>(record.to_string().as_bytes()).ok());
@@ -196,7 +201,7 @@ impl<B: StreamBackend> Streams<B> {
         if state.founding.is_none() {
             return Err(state_error("this device does not know what the space's roster begins with"));
         }
-        let mut roster = match self.fetch_roster(&client, space, &before, state.founding.as_deref()) {
+        let mut roster = match self.fetch_roster(&client, space, &before, state.founding.as_deref(), !state.joined) {
             // The relay hands the roster to the space's devices alone: one it no longer knows was removed.
             Err(error) if state.joined && says_removed(&error) => {
                 return Err(state_error("this device was removed from the space"));
@@ -403,7 +408,7 @@ impl<B: StreamBackend> Streams<B> {
                     // Written by a device that had seen more of the roster than this one has: read the roster again –
                     // for this round alone; the next synchronisation takes its records in, with what follows from them.
                     if record.at >= roster.records().len() as u64 && !refreshed {
-                        roster = self.fetch_roster(client, space, &roster, None)?;
+                        roster = self.fetch_roster(client, space, &roster, None, false)?;
                         refreshed = true;
                     }
                     // Not its author's: passed over, and not kept.

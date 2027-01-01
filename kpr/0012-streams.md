@@ -164,7 +164,7 @@ Below `/relay/<scheme>/v2/spaces/{space}/`:
 
 | Request | What |
 |---|---|
-| `GET roster?after=` / `POST roster` | the roster, ordered by the relay; readable only by the space's devices and by a device that asked to join (section 6) |
+| `GET roster?after=` / `POST roster` | the roster, ordered by the relay; readable only by the space's devices. A device that waits to join MUST get no records, only an empty list, and a refusal once its request is gone (section 6) |
 | `POST requests` / `GET requests` | a request to join: the relay MUST take it only with a signature of the device it is of, and only that device replaces it / the requests that wait, for the space's devices (section 6) |
 | `PUT streams/{stream}` | makes a stream with its first generation's token hashes (write signature); not a person stream |
 | `POST streams/{stream}/generations` | adds a generation's token hashes (write token of the previous generation, write signature; for the space stream: by the device that made the generation in the roster) |
