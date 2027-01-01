@@ -148,14 +148,15 @@ pub fn to_safe_html(
     link: &mut dyn FnMut(&str) -> Option<String>,
     image: &mut dyn FnMut(&str) -> Option<String>,
 ) -> String {
+    // Left out, it would make one of what was before and after it.
+    let html = html.replace('\0', "\u{FFFD}");
     let mut out = String::with_capacity(html.len());
-    let mut tokens = Tokens { html, at: 0 };
+    let mut tokens = Tokens { html: &html, at: 0 };
     // What is passed over with all in it – a drawing, a formula, a template –, and how many of it are open.
     let mut hidden: Option<(&str, usize)> = None;
     while let Some(token) = tokens.next_token() {
         match token {
-            // A character reference makes no markup: it stays as it is.
-            Token::Text(text) if hidden.is_none() => escape(&mut out, text, false),
+            Token::Text(text) if hidden.is_none() => write_text(&mut out, text),
             Token::Text(_) => {}
             Token::Start { name, attributes, closed } => {
                 let foreign = hidden.is_some_and(|(open, _)| FOREIGN.contains(&open));
@@ -209,6 +210,15 @@ pub fn to_safe_html(
         }
     }
     out
+}
+
+/// Writes text. A character reference makes no markup and stays as it is – but for one at the end without its `;`: after
+/// it something may be left out, and what follows would go on with it.
+fn write_text(out: &mut String, text: &str) {
+    let open = |at: &usize| text[at + 1..].bytes().all(|c| c.is_ascii_alphanumeric() || c == b'#');
+    let end = text.rfind('&').filter(open).unwrap_or(text.len());
+    escape(out, &text[..end], false);
+    escape(out, &decode(&text[end..]), true);
 }
 
 /// Writes a start tag with the attributes that stay. Of an attribute given twice the first counts, as in browsers.
@@ -281,7 +291,7 @@ fn escape(out: &mut String, text: &str, ampersand: bool) {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '&' if ampersand => out.push_str("&amp;"),
-            '\0' => {}
+            '\0' => out.push('\u{FFFD}'),
             c => out.push(c),
         }
     }
@@ -311,6 +321,7 @@ pub(super) fn is_font(address: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::reader::{Names, fetches};
     use super::*;
 
     fn safe(html: &str) -> String {
@@ -373,8 +384,8 @@ mod tests {
         assert_eq!(css("a{content:'@import url(https:a.example)'}"), "a{content:\"\"}");
         assert_eq!(css("p{background:u\\72l( https://a.example/\\) ) red}"), "p{background:url(\"\") red}");
         assert_eq!(css("p{background:URL('cid:logo') red}"), "p{background:URL(\"data:image/png;base64,AA==\") red}");
-        assert_eq!(css("p{background:image-set(\"\\68ttps://a.example\" 1x)}"), "p{background:image-set(\"\" 1x)}");
-        assert_eq!(css("p{background:src( 'https://a.example')}"), "p{background:src(\"\")}");
+        assert_eq!(css("p{background:image-set(\"\\68ttps://a.example\" 1x)}"), "p{background:none(\"\" 1x)}");
+        assert_eq!(css("p{background:src( 'https://a.example')}"), "p{background:none( \"\")}");
         assert_eq!(
             css("@font-face{src:url(data:font/woff2;base64,AA)}"),
             "@font-face{src:url(\"data:font/woff2;base64,AA\")}"
@@ -392,11 +403,62 @@ mod tests {
         );
     }
 
+    /// The one style sheet in what `html` gives.
+    fn css_of(css: &str) -> String {
+        let html = safe(&format!("<style>{css}</style>"));
+        html.strip_prefix("<style>").and_then(|css| css.strip_suffix("</style>")).expect("one style").to_owned()
+    }
+
+    /// What is left out never makes one of what was before and after it.
+    #[test]
+    fn nothing_grows_together() {
+        for apart in [
+            "u\0rl(https://a.example/)",
+            "@imp\0ort u\0rl(https://a.example/);",
+            "@\0import 'https://a.example/';",
+            "u/**/rl(https://a.example/)",
+            "@/**/import 'https://a.example/';",
+            "@imp/*\0*/ort 'https://a.example/';",
+            "u\\\nrl(https://a.example/)",
+            "@\\\nimport 'https://a.example/';",
+            "x\u{A0}url(https://a.example/)",
+            "x\u{2003}u\\72l(https://a.example/)",
+            "'a\nurl(https://a.example/)",
+            "u<!--rl(https://a.example/)-->",
+            "url('a'\0https://a.example/)",
+        ] {
+            let html = format!("<style>p{{background:{apart}}}</style><p style=\"background:{apart}\">x</p>");
+            let out = safe(&html);
+            assert!(!out.contains('\0') && !out.contains("//a"), "{apart:?} gave {out:?}");
+            for names in [Names::All, Names::Newer] {
+                assert_eq!(fetches(&css_of(apart), names), [""; 0], "{apart:?} gave {out:?}");
+            }
+        }
+        assert_eq!(css_of("a\0b{}"), "a\u{FFFD}b{}");
+        assert_eq!(css_of("/\\\n* a */"), "/ \n* a */");
+        assert_eq!(css_of("http://a"), "http:/ /a");
+        assert_eq!(css_of("url('a\n'//a'"), "url(\"\")\n\"\"");
+        assert_eq!(css_of("1\\65 3"), "1\\65 3", "no number with an exponent");
+        assert_eq!(css_of("a\\"), "a ");
+        assert_eq!(css_of("\\--> a"), "-- > a");
+        // Names of functions that take an address as a string, also one from elsewhere in the style sheet.
+        assert_eq!(
+            css_of("p{--a:'/b';background:IMAGE-set(var(--a) 1x)}"),
+            "p{--a:\"/b\";background:none(var(--a) 1x)}"
+        );
+        // Nor does text become a character reference that was none.
+        assert_eq!(safe("&l<x>t;"), "&amp;lt;");
+        assert_eq!(safe("&#6<!-- -->0;"), "\u{6}0;");
+        assert_eq!(safe("&l\0t;"), "&l\u{FFFD}t;");
+        assert_eq!(safe("&copy<b>x"), "©<b>x");
+        assert_eq!(safe("<p title='&l\0t;'><im\0g src=cid:logo>"), "<p title=\"&l\u{FFFD}t;\">");
+    }
+
     /// Pieces of HTML and CSS, thrown together: what comes out has only the elements and attributes that may stay, and
     /// the address elsewhere only where a link tells it.
     #[test]
     fn whatever_comes_in_nothing_leads_elsewhere() {
-        const PIECES: [&str; 48] = [
+        const PIECES: [&str; 62] = [
             "<",
             ">",
             "</",
@@ -445,6 +507,20 @@ mod tests {
             "*/",
             "https://x.invalid/",
             "//x.invalid/",
+            "\0",
+            "\\0",
+            "/**/",
+            "\\\n",
+            "\\\\",
+            "@",
+            "u",
+            "rl(",
+            "import",
+            "\u{A0}",
+            "image-set(",
+            "&",
+            "#60",
+            "\x08",
         ];
         let mut state = 0x2545_F491_4F6C_DD1D_u64;
         for _ in 0..200_000 {
@@ -455,10 +531,15 @@ mod tests {
                 state ^= state << 17;
                 html.push_str(PIECES[(state % PIECES.len() as u64) as usize]);
             }
-            let out = to_safe_html(&html, &mut |_| Some("/leave".into()), &mut |_| None);
+            let out = to_safe_html(&html, &mut |to| Some(to.to_owned()), &mut |_| None);
+            let again = to_safe_html(&out, &mut |to| Some(to.to_owned()), &mut |_| None);
+            assert_eq!(again, out, "{html:?} is not done at once");
+            assert!(!out.contains('\0'), "{html:?} gave {out:?}");
             // In a style an address is always a string.
             let loads = |css: &str| {
-                css.contains("@import") || css.split('"').skip(1).step_by(2).any(|string| string.contains("//x"))
+                [Names::All, Names::Newer].iter().any(|names| !fetches(css, *names).is_empty())
+                    || css.contains("@import")
+                    || css.split('"').skip(1).step_by(2).any(|string| string.contains("//x"))
             };
             let mut tokens = Tokens { html: &out, at: 0 };
             while let Some(token) = tokens.next_token() {
@@ -471,7 +552,11 @@ mod tests {
                 assert!(ELEMENTS.contains(&name.as_str()), "{html:?} gave {out:?}");
                 for (name, value) in Attributes(attributes) {
                     let value = decode(value.unwrap_or_default());
-                    let leads = if name == "style" { loads(&value) } else { name != "title" && value.contains("//x") };
+                    let leads = match name {
+                        "style" => loads(&value),
+                        "title" | "href" => false,
+                        _ => value.contains("//x"),
+                    };
                     assert!(!leads, "{html:?} gave {out:?}");
                 }
             }

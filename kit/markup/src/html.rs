@@ -13,6 +13,8 @@
 //! of quotation and lists are drawn.
 
 mod css;
+#[cfg(test)]
+mod reader;
 mod safe;
 
 pub use safe::to_safe_html;

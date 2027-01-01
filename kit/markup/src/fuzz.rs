@@ -20,6 +20,7 @@ pub fn html(data: &[u8]) {
     }
     let safe = to_safe_html(&text, &mut |_| None, &mut |_| None);
     in_proportion(data, &safe);
+    assert_eq!(to_safe_html(&safe, &mut |_| None, &mut |_| None), safe, "safe HTML made safe once more");
     let lower = safe.to_ascii_lowercase();
     for never in ["<script", "<link", "<iframe", "<svg", "<base", "<meta", "@import"] {
         assert!(!lower.contains(never) || (never == "@import" && text.to_ascii_lowercase().contains(never)), "{never}");
