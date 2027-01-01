@@ -9,6 +9,8 @@ export interface Problem {
   detail?: string;
   /** Of a JMAP request over a limit (RFC 8620, 3.6.1): which one. */
   limit?: string;
+  /** With `urn:kernoid:problem:policy`: the rule of the administration that does not allow it, such as `links.allowed`. */
+  policy?: string;
 }
 
 /** What a login UI has to do about an error. */

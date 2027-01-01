@@ -11,7 +11,7 @@ use kernoid_tui::{
         self,
         calendars::{self, Calendar, EventForm},
         contacts::{self, AddressBook},
-        files::{self, FileNode, Level, Principal, Version},
+        files::{self, FileNode, Level, NewLink, Principal, Version},
         mail,
         notifications::Notification,
         tasks::{Task, TaskList},
@@ -390,7 +390,12 @@ impl App {
                 let password = Some(input.text.as_str()).filter(|password| !password.is_empty());
                 let (account, node, mode) = (linking.account.clone(), linking.node.id.clone(), linking.mode);
                 if let Some(url) = self.attempt(|app| {
-                    block(files::create_link(&app.client, &account, &node, mode, expires.as_deref(), password))
+                    block(files::create_link(
+                        &app.client,
+                        &account,
+                        &node,
+                        NewLink { mode, may_download: None, expires: expires.as_deref(), password },
+                    ))
                 }) {
                     linking.made = Some(url);
                     if let Some(list) = self.attempt(|app| block(files::links(&app.client, &account, &node))) {

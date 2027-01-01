@@ -20,8 +20,18 @@ class Problem {
   /// Of a JMAP request over a limit (RFC 8620, 3.6.1): which one.
   final String? limit;
 
+  /// With `urn:kernoid:problem:policy`: the rule of the administration that does not allow it, such as `links.allowed`.
+  final String? policy;
+
   /// A problem of this kind.
-  const Problem({this.type = 'about:blank', required this.title, required this.status, this.detail, this.limit});
+  const Problem({
+    this.type = 'about:blank',
+    required this.title,
+    required this.status,
+    this.detail,
+    this.limit,
+    this.policy,
+  });
 }
 
 /// What to do about a [KernoidException].
@@ -109,6 +119,7 @@ KernoidException problemOf(int status, String? reason, String body, String? retr
           status: json['status']! as int,
           detail: text(json['detail']),
           limit: text(json['limit']),
+          policy: text(json['policy']),
         )
       : Problem(title: reason == null || reason.isEmpty ? 'Error' : reason, status: status);
   final seconds = int.tryParse(retryAfter ?? '') ?? 0;

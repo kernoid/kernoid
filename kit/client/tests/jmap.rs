@@ -797,13 +797,27 @@ async fn links_listed_made_and_removed() {
         [files::LinkMode::Drop, files::LinkMode::View]
     );
     assert!(list[1].has_password);
+    // A server that says nothing of rules has none.
+    assert!(list[1].may_download && list[1].open);
+    assert_eq!(files::link_rules(&client, "A").await.unwrap(), files::LinkRules::default());
+    files::links(&client, "A", "n2").await.unwrap();
     let calls = server.api_requests().pop().unwrap().calls();
     assert_eq!((calls[0].0.as_str(), calls[0].1["nodeId"].clone()), ("FileLink/get", json!("n2")));
 
     // A drop box with an expiry and a password; its address from the session's template, as the server names it.
-    let url = files::create_link(&client, "A", "n2", files::LinkMode::Drop, Some("2099-12-31T22:59:59Z"), Some("pw"))
-        .await
-        .unwrap();
+    let url = files::create_link(
+        &client,
+        "A",
+        "n2",
+        files::NewLink {
+            mode: files::LinkMode::Drop,
+            may_download: None,
+            expires: Some("2099-12-31T22:59:59Z"),
+            password: Some("pw"),
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(url, "https://login.firma.example/app/link.html#T0K3N");
     let created = &server.api_requests().pop().unwrap().calls()[0].1["create"]["l"];
     assert_eq!(

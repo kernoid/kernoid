@@ -2019,7 +2019,9 @@ impl Kernoid {
             _ => files::LinkMode::View,
         };
         run(async move {
-            files::create_link(&client, &account_id, &id, mode, expires.as_deref(), password.as_deref()).await
+            let new =
+                files::NewLink { mode, may_download: None, expires: expires.as_deref(), password: password.as_deref() };
+            files::create_link(&client, &account_id, &id, new).await
         })
         .await
     }

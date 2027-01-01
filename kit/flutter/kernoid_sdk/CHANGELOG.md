@@ -3,6 +3,10 @@
 The version is kernoid's: use the one that goes with the kernoid your app talks to. What changes in kernoid itself is in
 [its changelog](https://github.com/kernoid/kernoid/blob/main/CHANGELOG.md).
 
+## Unreleased
+
+- `Problem.policy`: the rule of the administration that does not allow something, such as `links.allowed`.
+
 ## 0.13.3 – 2026-12-31
 
 Nothing changes in the SDK.

@@ -610,8 +610,62 @@ pub struct FileLink {
     pub may_read: bool,
     #[serde(default)]
     pub may_add: bool,
+    /// People may save what they see; without it, they see what a browser shows.
+    #[serde(default = "yes")]
+    pub may_download: bool,
     #[serde(default)]
     pub created: Option<String>,
+    /// Whether it opens by the rules of the administration in force.
+    #[serde(default = "yes")]
+    pub open: bool,
+    /// The rule that closes it, such as `links.allowed`.
+    #[serde(default)]
+    pub closed_by: Option<String>,
+    /// When it ends: by `expires`, or earlier by the rules.
+    #[serde(default)]
+    pub ends: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// What the administration allows links to files of an account.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LinkRules {
+    pub allowed: bool,
+    pub expiry_required: bool,
+    /// The most days a link lasts; one made without an end gets this one.
+    pub max_days: Option<u32>,
+    pub password_required: bool,
+    pub may_download: bool,
+    pub may_add: bool,
+}
+
+/// A server that names no rules has none.
+impl Default for LinkRules {
+    fn default() -> Self {
+        Self {
+            allowed: true,
+            expiry_required: false,
+            max_days: None,
+            password_required: false,
+            may_download: true,
+            may_add: true,
+        }
+    }
+}
+
+/// What a link to make is.
+#[derive(Debug, Clone, Copy)]
+pub struct NewLink<'a> {
+    pub mode: LinkMode,
+    /// People may save what they see; `None`: as far as the rules allow.
+    pub may_download: Option<bool>,
+    /// A UTCDate.
+    pub expires: Option<&'a str>,
+    pub password: Option<&'a str>,
 }
 
 /// What a link lets people do: view, view and add files, or only add them (a drop box) – the last two for folders.
@@ -662,23 +716,31 @@ pub async fn links(client: &Client, account: &str, node: &str) -> Result<Vec<Fil
     list(Some(&result))
 }
 
-/// Makes a link, with an expiry (a UTCDate) and a password if given; answers its address – the only time it can be
+/// What links to files of the account may be.
+pub async fn link_rules(client: &Client, account: &str) -> Result<LinkRules> {
+    let result =
+        client.call(&[FILENODE, FILE_LINKS], "FileLink/get", json!({ "accountId": account, "ids": [] })).await?;
+    match result.get("rules") {
+        None => Ok(LinkRules::default()),
+        Some(rules) => {
+            serde_json::from_value(rules.clone()).map_err(|error| Error::Protocol(format!("rules of links: {error}")))
+        }
+    }
+}
+
+/// Makes a link; answers its address – the only time it can be
 /// known.
-pub async fn create_link(
-    client: &Client,
-    account: &str,
-    node: &str,
-    mode: LinkMode,
-    expires: Option<&str>,
-    password: Option<&str>,
-) -> Result<String> {
-    let link = json!({
+pub async fn create_link(client: &Client, account: &str, node: &str, new: NewLink<'_>) -> Result<String> {
+    let mut link = json!({
         "nodeId": node,
-        "mayRead": mode != LinkMode::Drop,
-        "mayAdd": mode != LinkMode::View,
-        "expires": expires,
-        "password": password,
+        "mayRead": new.mode != LinkMode::Drop,
+        "mayAdd": new.mode != LinkMode::View,
+        "expires": new.expires,
+        "password": new.password,
     });
+    if let Some(may) = new.may_download {
+        link["mayDownload"] = may.into();
+    }
     let result =
         client.set(&[FILENODE, FILE_LINKS], "FileLink", account, json!({ "create": { "l": link } }), json!({})).await?;
     let token = result
