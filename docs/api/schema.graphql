@@ -3065,6 +3065,67 @@ type PrivacyRetentionList {
 	next: String
 }
 
+"""
+A group that gives a role in the program's project.
+"""
+type ProgramGroup {
+	id: String!
+	name: String!
+}
+
+"""
+An account that holds roles in the program's project.
+"""
+type ProgramMember {
+	"""
+	The account's id: the `sub` of its tokens.
+	"""
+	id: String!
+	"""
+	`person` or `service`.
+	"""
+	kind: String!
+	displayName: String!
+	"""
+	Whether it may log in now; one that is deactivated keeps its roles.
+	"""
+	active: Boolean!
+	"""
+	The address a login gives as `email`. Null without the role `kernoid.access.email`, and if there is none.
+	"""
+	email: String
+	"""
+	Its roles in the project, by key.
+	"""
+	roles: [ProgramMemberRole!]!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ProgramMemberList {
+	items: [ProgramMember!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+A role an account holds in the program's project, and where it has it from.
+"""
+type ProgramMemberRole {
+	role: String!
+	"""
+	Given to the account itself.
+	"""
+	direct: Boolean!
+	"""
+	The groups through which the account has it. Its other groups are not named.
+	"""
+	groups: [ProgramGroup!]!
+}
+
 type Project {
 	id: String!
 	name: String!
@@ -3735,6 +3796,11 @@ type QueryRoot {
 	`policies`).
 	"""
 	effectivePolicies(tenant: String!, place: String): [EffectivePolicy!]!
+	"""
+	Who holds which role in the program's own project (a service account's token for the project; needs the project
+	role `kernoid.access.read`, for people's addresses `kernoid.access.email`, given to the service account itself).
+	"""
+	programAccess(limit: Int, cursor: String): ProgramMemberList!
 	"""
 	The purposes of the instance's tenants that log in with a credential.
 	"""

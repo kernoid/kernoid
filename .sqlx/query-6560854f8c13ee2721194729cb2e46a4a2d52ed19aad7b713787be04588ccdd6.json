@@ -1,0 +1,96 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH held AS (\n                   SELECT principal_id AS account_id, role, NULL::uuid AS group_id, NULL::text AS group_name\n                   FROM project_authorizations\n                   WHERE project_id = $1 AND tenant_id = $2 AND principal_kind = 'account'\n                   UNION ALL\n                   SELECT m.account_id, p.role, g.id, g.name\n                   FROM project_authorizations p\n                   JOIN groups g ON g.id = p.principal_id AND g.tenant_id = $2\n                   JOIN group_members m ON m.group_id = g.id\n                   WHERE p.project_id = $1 AND p.tenant_id = $2 AND p.principal_kind = 'group'\n               )\n               SELECT a.id, a.kind, a.display_name, a.active,\n                      CASE WHEN $3 AND a.kind = 'person' THEN coalesce(a.email, a.primary_address) END AS email,\n                      array_agg(h.role ORDER BY h.role, h.group_name NULLS FIRST, h.group_id) AS \"roles!\",\n                      array_agg(h.group_id ORDER BY h.role, h.group_name NULLS FIRST, h.group_id)\n                          AS \"groups!: Vec<Option<Uuid>>\",\n                      array_agg(h.group_name ORDER BY h.role, h.group_name NULLS FIRST, h.group_id)\n                          AS \"names!: Vec<Option<String>>\"\n               FROM accounts a JOIN held h ON h.account_id = a.id\n               WHERE a.tenant_id = $2 AND a.kind IN ('person', 'service') AND ($4::uuid IS NULL OR a.id > $4)\n               GROUP BY a.id ORDER BY a.id LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "active"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "email",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "roles!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "groups!: Vec<Option<Uuid>>",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "names!: Vec<Option<String>>",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "6560854f8c13ee2721194729cb2e46a4a2d52ed19aad7b713787be04588ccdd6"
+}

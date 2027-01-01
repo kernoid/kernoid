@@ -34,6 +34,7 @@ mod jwt;
 pub mod keys;
 pub mod logout;
 pub mod notify;
+pub mod program;
 pub mod provisioning;
 /// Requests to identity providers: HTTPS to public addresses only (from `kernoid-auth`).
 pub use kernoid_auth::outbound;

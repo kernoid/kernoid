@@ -22237,6 +22237,89 @@
         ]
       }
     },
+    "/v1/program/access": {
+      "get": {
+        "tags": [
+          "programs"
+        ],
+        "summary": "Who holds which role in the program's own project: the accounts of the service account's tenant, with their roles\nand the groups they have them from. Needs a service account's token for the project, and the project role\n`kernoid.access.read` given to the service account itself; with `kernoid.access.email`, people's addresses too.",
+        "operationId": "get_v1_program_access",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was asked for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_ProgramMemberView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "description": "no valid token of a service account for a project",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "the service account was not given the role",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/projects": {
       "get": {
         "tags": [
@@ -38154,6 +38237,67 @@
           }
         }
       },
+      "List_ProgramMemberView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An account that holds roles in the program's project.",
+              "required": [
+                "id",
+                "kind",
+                "display_name",
+                "active",
+                "roles"
+              ],
+              "properties": {
+                "active": {
+                  "type": "boolean",
+                  "description": "Whether it may log in now; one that is deactivated keeps its roles."
+                },
+                "display_name": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The address a login gives as `email`. Null without the role `kernoid.access.email`, and if there is none."
+                },
+                "id": {
+                  "type": "string",
+                  "description": "The account's id: the `sub` of its tokens."
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "`person` or `service`."
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProgramRoleView"
+                  },
+                  "description": "Its roles in the project, by key."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
       "List_ProjectView": {
         "type": "object",
         "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
@@ -41818,6 +41962,89 @@
           }
         },
         "additionalProperties": false
+      },
+      "ProgramGroupView": {
+        "type": "object",
+        "description": "A group that gives a role in the program's project.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ProgramMemberView": {
+        "type": "object",
+        "description": "An account that holds roles in the program's project.",
+        "required": [
+          "id",
+          "kind",
+          "display_name",
+          "active",
+          "roles"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Whether it may log in now; one that is deactivated keeps its roles."
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address a login gives as `email`. Null without the role `kernoid.access.email`, and if there is none."
+          },
+          "id": {
+            "type": "string",
+            "description": "The account's id: the `sub` of its tokens."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`person` or `service`."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProgramRoleView"
+            },
+            "description": "Its roles in the project, by key."
+          }
+        }
+      },
+      "ProgramRoleView": {
+        "type": "object",
+        "description": "A role an account holds in the program's project, and where it has it from.",
+        "required": [
+          "role",
+          "direct",
+          "groups"
+        ],
+        "properties": {
+          "direct": {
+            "type": "boolean",
+            "description": "Given to the account itself."
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProgramGroupView"
+            },
+            "description": "The groups through which the account has it. Its other groups are not named."
+          },
+          "role": {
+            "type": "string"
+          }
+        }
       },
       "ProjectChange": {
         "type": "object",

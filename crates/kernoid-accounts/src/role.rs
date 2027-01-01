@@ -812,7 +812,7 @@ impl Identity {
     }
 
     /// The tenant an account or group belongs to.
-    pub(crate) async fn principal_tenant(&self, principal: Principal) -> Result<Uuid> {
+    pub async fn principal_tenant(&self, principal: Principal) -> Result<Uuid> {
         match principal {
             Principal::Account(account) => Ok(self.account_owner(account).await?.1),
             Principal::Group(group) => self.group_tenant(group).await,

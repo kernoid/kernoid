@@ -62,6 +62,7 @@ mod password_link;
 mod policies;
 pub mod privacy;
 mod problem;
+mod program;
 mod registration;
 #[cfg(feature = "relay")]
 pub mod relay;
@@ -618,7 +619,7 @@ fn rest_files() -> OpenApiRouter<AppState> {
 
 /// The REST routes of `services`.
 fn rest_of(services: Services) -> OpenApiRouter<AppState> {
-    let rest = rest().merge(privacy::rest()).merge(limits::rest()).merge(policies::rest());
+    let rest = rest().merge(privacy::rest()).merge(limits::rest()).merge(policies::rest()).merge(program::rest());
     #[cfg(feature = "data")]
     let rest = {
         let mut rest = rest;

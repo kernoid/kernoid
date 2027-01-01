@@ -293,7 +293,8 @@ and its applications as audience, `urn:kernoid:project` and the project roles; n
 program checks it with `verify_service_token` of `kernoid-auth`, or asks at the introspection endpoint – as a confidential
 application of the same project –, which answers with the roles as they are now. A deactivated service account gets no
 tokens, and those it has count as inactive. kernoid itself takes such tokens for
-[notifications]({{ '/notifications/' | relative_url }}#for-programs) (project role `notify`), and runners of a
+[notifications]({{ '/notifications/' | relative_url }}#for-programs) (project role `notify`) and for
+[who has access to the program]({{ '/connect-your-app/' | relative_url }}#show-who-has-access) (`kernoid.access.read`), and runners of a
 program's jobs log in with them ([Runners]({{ '/runners/' | relative_url }})).
 
 ### Application options

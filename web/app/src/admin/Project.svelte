@@ -26,7 +26,31 @@
   const authorizations = loaded(() => every((page) => admin.GET("/v1/projects/{id}/authorizations", { params: { ...path, query: page } })));
   const grants = loaded(() => every((page) => admin.GET("/v1/projects/{id}/grants", { params: { ...path, query: page } })).catch((): GrantView[] => []));
   const tenants = loaded(() => every((page) => admin.GET("/v1/instance/tenants", { params: { query: page } })).catch((): TenantSummary[] => []));
-  let dialog = $state<"role" | "authorize" | "grant">();
+  let dialog = $state<"role" | "authorize" | "grant" | "reader">();
+  /** The roles with which a program's service account reads this list of who holds which role (KPR 0001, 7.9). */
+  const READ = "kernoid.access.read";
+  const EMAIL = "kernoid.access.email";
+  const given = (role: string, program: string) =>
+    (authorizations.value ?? []).some((entry) => entry.role === role && entry.principal_kind === "account" && entry.principal_id === program);
+  const readers = $derived(directory.programs.filter((program) => given(READ, program.id)));
+  const authorization = (role: string, principal: string) => ({ params: { path: { id, role, kind: "account", principal } } });
+
+  async function allow(program: string, emails: boolean): Promise<void> {
+    const roles: [string, string][] = [[READ, t("Reads who has access")]];
+    if (emails) roles.push([EMAIL, t("Sees email addresses there")]);
+    for (const [key, name] of roles) {
+      if (!project.value?.roles.some((role) => role.key === key)) {
+        await need(admin.PUT("/v1/projects/{id}/roles/{key}", { params: { path: { id, key } }, body: { display_name: name, group: null } }));
+      }
+      await need(admin.PUT("/v1/projects/{id}/authorizations/{role}/{kind}/{principal}", authorization(key, program)));
+    }
+  }
+
+  async function disallow(program: string): Promise<void> {
+    for (const role of [READ, EMAIL]) {
+      if (given(role, program)) await need(admin.DELETE("/v1/projects/{id}/authorizations/{role}/{kind}/{principal}", authorization(role, program)));
+    }
+  }
 
   async function change(work: () => Promise<unknown>, after: () => unknown, done?: string): Promise<void> {
     if (await action.run(work, done)) await after();
@@ -142,6 +166,38 @@
 
   <section>
     <div class="toolbar">
+      <h2 class="grow">{t("Programs that may read this list")}</h2>
+      <button type="button" disabled={directory.programs.length === 0} onclick={() => (dialog = "reader")}>{t("Allow a program")}</button>
+    </div>
+    <p class="muted small">{t("A program with a service account can show who has access to it: who holds which role in this project, and nothing else of the directory.")}</p>
+    <ul class="rows">
+      {#each readers as program (program.id)}
+        <li>
+          <span class="grow">
+            {program.display_name}
+            {#if given(EMAIL, program.id)}
+              <span class="muted small"> · {t("with email addresses")}</span>
+            {/if}
+          </span>
+          <button
+            type="button"
+            class="quiet danger"
+            disabled={action.busy}
+            onclick={() =>
+              void change(
+                () => disallow(program.id),
+                () => authorizations.refetch(),
+              )}>{t("Remove")}</button
+          >
+        </li>
+      {:else}
+        <li class="muted">{emptyText(authorizations, directory.programs.length === 0 ? t("There is no service account yet.") : t("Nobody yet."))}</li>
+      {/each}
+    </ul>
+  </section>
+
+  <section>
+    <div class="toolbar">
       <h2 class="grow">{t("Other tenants")}</h2>
       <button type="button" disabled={me.roles.length === 0} onclick={() => (dialog = "grant")}>{t("Grant to a tenant")}</button>
     </div>
@@ -205,9 +261,23 @@
           );
         }}
       >
-        <PrincipalSelect name="who" label={t("Who")} />
+        <PrincipalSelect name="who" label={t("Who")} programs />
         <Select label={t("Role")} name="role" options={me.roles.map((role): [string, string] => [role.key, `${role.key} – ${role.display_name}`])} />
         <Buttons busy={action.busy} onCancel={() => (dialog = undefined)} label={t("Authorize")} />
+      </Form>
+    </Dialog>
+  {:else if dialog === "reader"}
+    <Dialog title={t("Allow a program")} onClose={() => (dialog = undefined)}>
+      <Form
+        submit={(field, all) =>
+          void change(
+            () => allow(field("program"), all("emails").length > 0),
+            () => ((dialog = undefined), project.refetch(), authorizations.refetch()),
+          )}
+      >
+        <Select label={t("Service account")} name="program" options={directory.programs.map((program): [string, string] => [program.id, program.display_name])} />
+        <Check label={t("Email addresses too")} name="emails" hint={t("names and roles are enough to show who has access")} />
+        <Buttons busy={action.busy} onCancel={() => (dialog = undefined)} label={t("Allow")} />
       </Form>
     </Dialog>
   {:else if dialog === "grant"}

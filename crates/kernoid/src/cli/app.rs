@@ -9,7 +9,7 @@ use kernoid_passport::application::{ApplicationUpdate, ClientSecret, Kind as App
 use kernoid_runtime::{error, error::Context as _, format_err};
 use uuid::Uuid;
 
-use super::{OPERATOR, identity, oidc, read_password};
+use super::{OPERATOR, PrincipalArgs, identity, oidc, read_password};
 
 kernoid_runtime::commands! {
     pub(crate) enum AppCommand {
@@ -140,6 +140,33 @@ kernoid_runtime::commands! {
         },
         List {
             tenant: Uuid,
+        },
+        /// Add the role KEY to PROJECT, or change its name.
+        SetRole {
+            project: Uuid,
+            key: String,
+            #[arg(long)]
+            name: String,
+        },
+        /// Who holds which role of PROJECT: accounts and groups, as they were given them.
+        Authorizations {
+            project: Uuid,
+        },
+        /// Give an account or group a role of PROJECT – for the tenant it belongs to.
+        Authorize {
+            project: Uuid,
+            #[arg(flatten)]
+            principal: PrincipalArgs,
+            #[arg(long)]
+            role: String,
+        },
+        /// Take a role of PROJECT back.
+        Unauthorize {
+            project: Uuid,
+            #[arg(flatten)]
+            principal: PrincipalArgs,
+            #[arg(long)]
+            role: String,
         },
     }
 }
@@ -344,6 +371,28 @@ pub(crate) async fn project(config: &Config, command: ProjectCommand) -> error::
                 let roles: Vec<_> = project.roles.iter().map(|role| role.key.as_str()).collect();
                 println!("{}  {}  roles: {}", project.id, project.name, roles.join(" "));
             }
+        }
+        ProjectCommand::SetRole { project, key, name } => {
+            let info = identity.project(project).await?;
+            let group = info.roles.into_iter().find(|role| role.key == key).and_then(|role| role.group);
+            identity.set_project_role(info.tenant, project, &key, &name, group.as_deref(), OPERATOR).await?;
+        }
+        ProjectCommand::Authorizations { project } => {
+            identity.project(project).await?;
+            for held in identity.project_authorizations(project, None).await? {
+                let (kind, id) = (held.principal.kind(), held.principal.id());
+                println!("{:<24}  {kind:<7}  {id}  tenant: {}", held.role, held.tenant);
+            }
+        }
+        ProjectCommand::Authorize { project, principal, role } => {
+            let holder = principal.principal();
+            let tenant = identity.principal_tenant(holder).await?;
+            identity.grant_project_role(tenant, project, holder, &role, OPERATOR).await?;
+        }
+        ProjectCommand::Unauthorize { project, principal, role } => {
+            let holder = principal.principal();
+            let tenant = identity.principal_tenant(holder).await?;
+            identity.revoke_project_role(tenant, project, holder, &role, OPERATOR).await?;
         }
     }
     Ok(())

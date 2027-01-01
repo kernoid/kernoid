@@ -55,6 +55,9 @@
 - tag: notify
   title: Notices from programs
   text: How a program declares its kinds of notices and sends them, with a service account's token.
+- tag: programs
+  title: Programs
+  text: What a program reads of its own project with a service account's token.
 - tag: webhooks
   title: Webhooks
   text: Services outside that hear of administration events, and what was delivered to them.

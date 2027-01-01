@@ -263,12 +263,66 @@ no password, no mailbox, secrets that can be replaced, access tokens by the clie
 a service account's secret never belongs in an app.
 
 - **For a project:** its tokens carry the roles of one project: for your own API, for sending
-  [notifications]({{ '/notifications/' | relative_url }}#for-programs), for runners of jobs.
+  [notifications]({{ '/notifications/' | relative_url }}#for-programs), for runners of jobs, for reading
+  [who has access](#show-who-has-access).
 - **Administering kernoid** – creating accounts, groups, applications – with a service account that holds a role to
   administer, and the scope `urn:kernoid:admin` ([Administration]({{ '/administration/' | relative_url }}#programs-that-administer)).
 
 To write to a person's data from a server, let the person log in to your app once with `offline_access` and
 `urn:kernoid:data`. There is no access to everyone's data for a service account.
+
+## Show who has access
+
+A program's service account reads who holds which role in the program's own project once an administrator gave it the project role
+`kernoid.access.read` ([Administration]({{ '/administration/' | relative_url }}#programs-that-show-who-has-access)). It
+needs no permission in the tenant:
+
+```sh
+TOKEN=$(curl -s -u "$SERVICE_ACCOUNT:$SECRET" https://login.example.org/oauth/v2/token \
+  -d grant_type=client_credentials -d "scope=urn:kernoid:project:id:$PROJECT" | jq -r .access_token)
+curl -H "authorization: Bearer $TOKEN" 'https://login.example.org/v1/program/access?limit=100'
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "0199a1c2-…", "kind": "person", "display_name": "Ada", "active": true, "email": null,
+      "roles": [
+        { "role": "admin", "direct": true, "groups": [] },
+        { "role": "viewer", "direct": false, "groups": [{ "id": "0199a1c3-…", "name": "Operations" }] }
+      ]
+    }
+  ],
+  "next": null
+}
+```
+
+- One entry per account, people and service accounts (`"kind": "service"`) – your own, too. `id` is the `sub` of its
+  tokens. `active` is false while the account is deactivated; it keeps its roles.
+- `groups` names the groups that give the role. That an account is in others is not said.
+- `email` is null unless the service account also holds `kernoid.access.email`. Ask for that only if you show or use
+  addresses.
+- At most 500 at a time; ask again with `next` as `cursor` until it is null.
+- `401`: no valid token. `403`: the role was not given, or taken back. Show that, rather than an empty list.
+- Only accounts of the service account's own tenant are in it.
+
+In Rust, `kernoid-auth` does all of it – the token, renewing it, the pages:
+
+```rust
+use kernoid_auth::program::{Program, ProgramError, Settings};
+
+async fn who_has_access(program: &Program) -> Result<(), ProgramError> {
+    for member in program.access(1000).await? {
+        let roles: Vec<&str> = member.roles.iter().map(|held| held.role.as_str()).collect();
+        println!("{}: {}", member.display_name, roles.join(", "));
+    }
+    Ok(())
+}
+```
+
+`Settings` are `issuer`, `client_id` (the service account), `client_secret` and `project`. Make one `Program` and keep it: it
+holds the token. Ask when somebody opens the page, and only for those who may see it in your program.
 
 ## Hear of administrative events: webhooks
 

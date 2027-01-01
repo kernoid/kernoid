@@ -3720,6 +3720,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/program/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who holds which role in the program's own project: the accounts of the service account's tenant, with their roles
+         *     and the groups they have them from. Needs a service account's token for the project, and the project role
+         *     `kernoid.access.read` given to the service account itself; with `kernoid.access.email`, people's addresses too.
+         */
+        get: operations["get_v1_program_access"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects": {
         parameters: {
             query?: never;
@@ -6883,6 +6904,24 @@ export interface components {
             next?: string | null;
         };
         /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ProgramMemberView: {
+            items: {
+                /** @description Whether it may log in now; one that is deactivated keeps its roles. */
+                active: boolean;
+                display_name: string;
+                /** @description The address a login gives as `email`. Null without the role `kernoid.access.email`, and if there is none. */
+                email?: string | null;
+                /** @description The account's id: the `sub` of its tokens. */
+                id: string;
+                /** @description `person` or `service`. */
+                kind: string;
+                /** @description Its roles in the project, by key. */
+                roles: components["schemas"]["ProgramRoleView"][];
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
         List_ProjectView: {
             items: {
                 id: string;
@@ -8015,6 +8054,33 @@ export interface components {
         };
         Profile: {
             display_name: string;
+        };
+        /** @description A group that gives a role in the program's project. */
+        ProgramGroupView: {
+            id: string;
+            name: string;
+        };
+        /** @description An account that holds roles in the program's project. */
+        ProgramMemberView: {
+            /** @description Whether it may log in now; one that is deactivated keeps its roles. */
+            active: boolean;
+            display_name: string;
+            /** @description The address a login gives as `email`. Null without the role `kernoid.access.email`, and if there is none. */
+            email?: string | null;
+            /** @description The account's id: the `sub` of its tokens. */
+            id: string;
+            /** @description `person` or `service`. */
+            kind: string;
+            /** @description Its roles in the project, by key. */
+            roles: components["schemas"]["ProgramRoleView"][];
+        };
+        /** @description A role an account holds in the program's project, and where it has it from. */
+        ProgramRoleView: {
+            /** @description Given to the account itself. */
+            direct: boolean;
+            /** @description The groups through which the account has it. Its other groups are not named. */
+            groups: components["schemas"]["ProgramGroupView"][];
+            role: string;
         };
         ProjectChange: {
             name?: string | null;
@@ -20041,6 +20107,54 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    get_v1_program_access: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_ProgramMemberView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description no valid token of a service account for a project */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description the service account was not given the role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            408: components["responses"]["RequestTimeout"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };

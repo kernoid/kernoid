@@ -206,6 +206,32 @@ Project roles are given to accounts and groups of the tenant (`PUT /v1/projects/
 an account holds the roles given to it and to its groups. A role can be removed once nobody holds it, a project once it
 has no applications and no role is given.
 
+## Programs that show who has access
+
+A program can show who holds which role in it, without `directory.read` for the whole tenant: its
+[service account]({{ '/login/' | relative_url }}#service-accounts) gets a role of the program's project.
+
+| Project role | Lets the service account |
+|---|---|
+| `kernoid.access.read` | read who holds which role in this project |
+| `kernoid.access.email` | see people's email addresses there, too; nothing by itself |
+
+In the web app, *Administration → Projects*, a project has the section *Programs that may read this list*. Or on the command line:
+
+```sh
+kernoid account add-service "$TENANT" --name "Machines"        # prints the service account's id
+kernoid account service-secret add "$SERVICE_ACCOUNT"          # prints its secret, once
+kernoid project set-role "$PROJECT" kernoid.access.read --name "Reads who has access"
+kernoid project authorize "$PROJECT" --account "$SERVICE_ACCOUNT" --role kernoid.access.read
+```
+
+Over the API these are the calls for every project role; giving one of these two needs `directory.read` besides
+`authorizations.manage`. `kernoid project authorizations "$PROJECT"` lists who holds what, `kernoid project unauthorize` takes a
+role back – at once, also for tokens already issued –, and the [audit log](#audit-log) says who gave it. The
+role has to be given to the service account itself: through a group it does not count.
+
+How the program asks is in [Connect your app]({{ '/connect-your-app/' | relative_url }}#show-who-has-access).
+
 ## Granting a project to another tenant
 
 A tenant can share a project with another tenant of the instance: `PUT

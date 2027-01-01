@@ -232,6 +232,33 @@ Connect), 7.7 (external identity providers) and 7.8 (SCIM) are KPR 0023, 1 to 3.
   project with grants cannot be removed.
 - Roles reach resource servers in JWT access tokens and introspection answers (KPR 0023, 1).
 
+### 7.9 Programs that read who has access
+
+A program may show who holds which role in it, without reading the tenant's directory.
+
+- **The right is a project role:** `kernoid.access.read`, given to a service account (KPR 0023, 5) by the same
+  authorizations as every project role – visible where those are, recorded as `authorization.granted` and
+  `authorization.revoked`. A second role, `kernoid.access.email`, adds people's addresses and allows nothing by itself.
+  Both count only if given to the service account itself: a role a group gives would let a program read because somebody
+  added it to the group. To a person they give nothing.
+- **Who gives it** needs `directory.read` besides `authorizations.manage`: nobody hands on what they may not read.
+- **The question** (`GET /v1/program/access`, GraphQL `programAccess`) takes the service account's token for the project.
+  The project is the token's; the request cannot name one. Account and roles are looked up at every request, so that a
+  role taken back or a deactivated account counts at once.
+- **The answer,** in pages (KPR 0024, 4) in the order of the accounts' ids: each person and service account of **the
+  service account's tenant** that holds a role in the project, with its id, kind, display name, whether it is active, and
+  its roles – for each, whether it was given to the account itself, and the groups that give it. A group appears only
+  for a role of this project; that an account is in other groups is not said. A deactivated account is in it as long as
+  it holds a role. The service account finds itself there, too.
+- **Addresses** are apart because name and role are enough to show who has access, while addresses make a directory of the
+  list. It is the address a login gives (KPR 0003, 1).
+- **Refusals** say nothing about others: `401` without a valid token of a service account, `403` if the role was not given.
+  A token for a project of another tenant is refused like one for a project that does not exist.
+- A project granted to other tenants (7.5) does not show their accounts to the program of its own tenant; each of them can
+  give the role to a service account of its own, if its grant has it. **OPEN:** whether a grant may let the project's own
+  tenant read them.
+- Groups have accounts as members, never groups, so one step resolves them.
+
 *8 (actions and hooks) is now KPR 0024, 3; 9 (transport and APIs) KPR 0024, 1; 10 (recovery) KPR 0003, 14.*
 
 ## Security considerations

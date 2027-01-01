@@ -9,6 +9,14 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ### Added
 
+- **Programs can show who has access to them.** A service account with the new project role `kernoid.access.read` reads who holds
+  which role in its program's own project – people and service accounts, directly or through which group, deactivated or not – and
+  nothing else of the directory; `directory.read` is no longer needed for that. With `kernoid.access.email` it sees email addresses,
+  too. REST `GET /v1/program/access`, GraphQL `programAccess`, in Rust `kernoid_auth::program`; in the web app a project has the
+  section *Programs that may read this list*
+  ([Administration](https://kernoid.dev/administration/#programs-that-show-who-has-access)).
+- `kernoid project set-role`, `authorizations`, `authorize` and `unauthorize`: project roles on the command line.
+- The web app gives project roles to service accounts, too.
 - `Streams::catch_up` (`kernoid-spaces`) synchronises a space for programs that take no report. Vaults use it.
 
 ### Fixed

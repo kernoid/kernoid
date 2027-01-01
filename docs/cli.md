@@ -303,6 +303,10 @@ What people may do, level by level ([Rules]({{ '/administration/' | relative_url
 |---|---|
 | `kernoid project add <TENANT> --name <NAME>` | creates a project; prints its id |
 | `kernoid project list <TENANT>` | projects with their roles |
+| `kernoid project set-role <PROJECT> <KEY> --name <NAME>` | adds a role to a project, or changes its name |
+| `kernoid project authorizations <PROJECT>` | who holds which role, as it was given: accounts and groups |
+| `kernoid project authorize <PROJECT> --account <ID> \| --group <ID> --role <ROLE>` | gives an account – a person or a service account – or a group a role of the project. `kernoid.access.read` lets a service account [read who has access]({{ '/administration/' | relative_url }}#programs-that-show-who-has-access) |
+| `kernoid project unauthorize <PROJECT> --account <ID> \| --group <ID> --role <ROLE>` | takes it back |
 | `kernoid app add <PROJECT> --name <NAME> [--redirect-uri <URI>…] [--public] [--post-logout-redirect-uri <URI>…] [--secret-stdin]` | registers an application; prints its client id and, for a confidential one, its secret – once; `--secret-stdin` takes one of your own (32 to 256 random characters). A public one needs a redirect URI; a confidential one without is an API that only checks tokens |
 | `kernoid app add-saml <PROJECT> --name <NAME> --metadata <FILE>` | registers a service that speaks SAML 2.0 from its metadata (`-` reads standard input); prints its id and what the service needs to know of kernoid ([Logging in and directories]({{ '/federation/' | relative_url }}#services-that-speak-saml)) |
 | `kernoid app show-saml <APPLICATION>` / `set-saml <APPLICATION> --settings <FILE>` | the SAML settings as JSON, and replacing them by such JSON (`-` reads standard input) |

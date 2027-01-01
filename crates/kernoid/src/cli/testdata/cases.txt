@@ -1032,6 +1032,20 @@ project list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: P
 project list	exit 2
 project list bad	exit 2
 project list ''	exit 2
+project set-role 0192f1e4-0000-7000-8000-000000000001 a-key --name a-name	Cli { config: None, command: Project(SetRole { project: 0192f1e4-0000-7000-8000-000000000001, key: "a-key", name: "a-name" }) }
+project set-role 0192f1e4-0000-7000-8000-000000000001 a-key	exit 2
+project authorizations 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Project(Authorizations { project: 0192f1e4-0000-7000-8000-000000000001 }) }
+project authorizations	exit 2
+project authorize 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	Cli { config: None, command: Project(Authorize { project: 0192f1e4-0000-7000-8000-000000000001, principal: PrincipalArgs { account: Some(0192f1e4-0000-7000-8000-000000000001), group: None }, role: "a-role" }) }
+project authorize 0192f1e4-0000-7000-8000-000000000001 --group 0192f1e4-0000-7000-8000-000000000001 --role a-role	Cli { config: None, command: Project(Authorize { project: 0192f1e4-0000-7000-8000-000000000001, principal: PrincipalArgs { account: None, group: Some(0192f1e4-0000-7000-8000-000000000001) }, role: "a-role" }) }
+project authorize 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+project authorize 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --group 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+project authorize 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001	exit 2
+project unauthorize 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	Cli { config: None, command: Project(Unauthorize { project: 0192f1e4-0000-7000-8000-000000000001, principal: PrincipalArgs { account: Some(0192f1e4-0000-7000-8000-000000000001), group: None }, role: "a-role" }) }
+project unauthorize 0192f1e4-0000-7000-8000-000000000001 --group 0192f1e4-0000-7000-8000-000000000001 --role a-role	Cli { config: None, command: Project(Unauthorize { project: 0192f1e4-0000-7000-8000-000000000001, principal: PrincipalArgs { account: None, group: Some(0192f1e4-0000-7000-8000-000000000001) }, role: "a-role" }) }
+project unauthorize 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+project unauthorize 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --group 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+project unauthorize 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001	exit 2
 acme	exit 2
 acme status	Cli { config: None, command: Acme(Status) }
 acme next-key a-domain	Cli { config: None, command: Acme(NextKey { domain: "a-domain" }) }

@@ -14,6 +14,8 @@ Logging in with [kernoid](https://kernoid.dev) – or any OpenID provider – fo
 - **Access tokens** of the program's apps (JWT, RFC 9068) checked without asking the provider; tokens of kernoid's
   service accounts – software acting on its own, through the client credentials grant – with `verify_service_token`. `web::Authenticated` refuses service accounts (`403`) unless
   the program lets them in (`Auth::with_service_accounts`, `Principal::service`).
+- **Who has access:** with a service account holding the project role `kernoid.access.read`, `program::Program` reads
+  who holds which role in the program's project, and fetches and renews the token for it.
 - On **axum** (feature `axum`, on by default): the routes `/auth/login`, `/auth/callback`, `/auth/logout` and
   `/auth/backchannel-logout`, and the extractor `web::Authenticated`. The session cookie is HttpOnly and
   `SameSite=Lax`; requests that change something with it need the header `kernoid-csrf` and the program's origin. A login that

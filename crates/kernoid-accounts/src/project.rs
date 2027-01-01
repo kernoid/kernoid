@@ -267,6 +267,36 @@ pub struct ProjectAuthorization {
     pub role: String,
 }
 
+/// The project role with which a service account may read who holds which role in the project (KPR 0001, 7.9).
+pub const ACCESS_READ_ROLE: &str = "kernoid.access.read";
+/// The project role that adds people's email addresses to that; by itself it allows nothing.
+pub const ACCESS_EMAIL_ROLE: &str = "kernoid.access.email";
+
+/// Who holds roles in a project: one account, with its roles and where they come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectMember {
+    pub id: Uuid,
+    /// A service account, not a person.
+    pub service: bool,
+    pub display_name: String,
+    /// Neither deactivated nor restricted.
+    pub active: bool,
+    /// The contact address, else the primary one – as a login gives it; only if it was asked for.
+    pub email: Option<String>,
+    /// By key.
+    pub roles: Vec<HeldRole>,
+}
+
+/// A project role somebody holds.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct HeldRole {
+    pub role: String,
+    /// Given to the account itself.
+    pub direct: bool,
+    /// The account's groups that give it, by name.
+    pub groups: Vec<(Uuid, String)>,
+}
+
 /// A project granted to another tenant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectGrant {
@@ -745,6 +775,85 @@ impl Identity {
                 roles: row.roles,
             })
             .collect())
+    }
+
+    /// The accounts of `tenant` that hold roles in a project, directly or through groups, in the order of their ids.
+    /// Of an account's groups only those are named that give it a role of this project.
+    pub async fn project_members(
+        &self,
+        project: Uuid,
+        tenant: Uuid,
+        emails: bool,
+        page: &Page,
+    ) -> Result<Paged<ProjectMember>> {
+        let rows = sqlx::query!(
+            r#"WITH held AS (
+                   SELECT principal_id AS account_id, role, NULL::uuid AS group_id, NULL::text AS group_name
+                   FROM project_authorizations
+                   WHERE project_id = $1 AND tenant_id = $2 AND principal_kind = 'account'
+                   UNION ALL
+                   SELECT m.account_id, p.role, g.id, g.name
+                   FROM project_authorizations p
+                   JOIN groups g ON g.id = p.principal_id AND g.tenant_id = $2
+                   JOIN group_members m ON m.group_id = g.id
+                   WHERE p.project_id = $1 AND p.tenant_id = $2 AND p.principal_kind = 'group'
+               )
+               SELECT a.id, a.kind, a.display_name, a.active,
+                      CASE WHEN $3 AND a.kind = 'person' THEN coalesce(a.email, a.primary_address) END AS email,
+                      array_agg(h.role ORDER BY h.role, h.group_name NULLS FIRST, h.group_id) AS "roles!",
+                      array_agg(h.group_id ORDER BY h.role, h.group_name NULLS FIRST, h.group_id)
+                          AS "groups!: Vec<Option<Uuid>>",
+                      array_agg(h.group_name ORDER BY h.role, h.group_name NULLS FIRST, h.group_id)
+                          AS "names!: Vec<Option<String>>"
+               FROM accounts a JOIN held h ON h.account_id = a.id
+               WHERE a.tenant_id = $2 AND a.kind IN ('person', 'service') AND ($4::uuid IS NULL OR a.id > $4)
+               GROUP BY a.id ORDER BY a.id LIMIT $5"#,
+            project,
+            tenant,
+            emails,
+            page.after_id()?,
+            page.rows(),
+        )
+        .fetch_all(self.pool())
+        .await?;
+        let members = rows
+            .into_iter()
+            .map(|row| {
+                let mut roles: Vec<HeldRole> = Vec::new();
+                for (role, group) in row.roles.into_iter().zip(row.groups.into_iter().zip(row.names)) {
+                    if roles.last().is_none_or(|last| last.role != role) {
+                        roles.push(HeldRole { role, ..HeldRole::default() });
+                    }
+                    let Some(held) = roles.last_mut() else { continue };
+                    match group {
+                        (Some(id), Some(name)) => held.groups.push((id, name)),
+                        _ => held.direct = true,
+                    }
+                }
+                ProjectMember {
+                    id: row.id,
+                    service: row.kind == "service",
+                    display_name: row.display_name,
+                    active: row.active,
+                    email: row.email,
+                    roles,
+                }
+            })
+            .collect();
+        Ok(page.of(members, |member| member.id.to_string()))
+    }
+
+    /// The roles of a project given to an account itself, without those of its groups.
+    pub async fn own_project_roles(&self, project: Uuid, account: Uuid) -> Result<BTreeSet<String>> {
+        let roles = sqlx::query_scalar!(
+            "SELECT role FROM project_authorizations
+             WHERE project_id = $1 AND principal_kind = 'account' AND principal_id = $2",
+            project,
+            account,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(roles.into_iter().collect())
     }
 
     /// The roles an account holds in a project, directly and through its groups.

@@ -446,6 +446,22 @@ project add
   --name required
 project list
   <tenant> required
+project set-role
+  <project> required
+  <key> required
+  --name required
+project authorizations
+  <project> required
+project authorize
+  <project> required
+  --account
+  --group
+  --role required
+project unauthorize
+  <project> required
+  --account
+  --group
+  --role required
 acme
 acme status
 acme next-key

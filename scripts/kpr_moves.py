@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 # KPR → its section → (KPR, section) it is now. Every section that moved is named, subsections too. (KPR 0001 still has a
-# section 7, for groups and projects: cite 7.4 or 7.5.)
+# section 7, for groups and projects: cite 7.4, 7.5 or 7.9.)
 MOVED = {
     "0001": {
         "3.2": ("0024", "2"),

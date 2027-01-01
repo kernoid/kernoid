@@ -23,7 +23,10 @@ use crate::{
     group::{GroupInfo, GroupUpdate},
     guard::RoleScope,
     page::{Page, Paged},
-    project::{ProjectAccess, ProjectAuthorization, ProjectGrant, ProjectInfo, ProjectRole, ProjectUpdate},
+    project::{
+        ACCESS_EMAIL_ROLE, ACCESS_READ_ROLE, ProjectAccess, ProjectAuthorization, ProjectGrant, ProjectInfo,
+        ProjectRole, ProjectUpdate,
+    },
     role::{Actor, Admin, Assignment, InstanceRoleInfo, Permission, Principal, Role, RoleInfo},
     session::SessionSummary,
     tenant::TenantDomain,
@@ -580,6 +583,8 @@ impl Identity {
         self.granted_projects(admin.tenant()).await
     }
 
+    /// Gives an account or group a project role (needs `authorizations.manage`) – one with which a program reads who
+    /// holds roles only as somebody who may read that, too (`directory.read`).
     pub async fn admin_grant_project_role(
         &self,
         admin: &Admin,
@@ -588,6 +593,9 @@ impl Identity {
         role: &str,
     ) -> Result<()> {
         admin.require(Permission::AuthorizationsManage)?;
+        if [ACCESS_READ_ROLE, ACCESS_EMAIL_ROLE].contains(&role) {
+            admin.require(Permission::DirectoryRead)?;
+        }
         self.acting(admin, Permission::AuthorizationsManage)
             .grant_project_role(admin.tenant(), project, principal, role, &admin.creator())
             .await

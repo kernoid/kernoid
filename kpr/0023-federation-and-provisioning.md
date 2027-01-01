@@ -314,6 +314,8 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
   the program's project (KPR 0019). Runners of a program's queue: a token with the role `runner` of the program's
   project, checked by the program (`kernoid_platform::jobs::runner::ServiceAccounts`); `kernoid-runner` fetches and
   renews its token itself (KPR 0018).
+  A program reads who holds roles in its project with the role `kernoid.access.read` (KPR 0001, 7.9);
+  `kernoid_auth::program` fetches the token and asks.
 - **Administering.** With roles of the tenant or the instance a service account administers through the API, with
   tokens of their own kind (KPR 0024, 6).
 - **Administration.** REST (`/v1/service-accounts`, secrets below it), GraphQL and the CLI (`kernoid account

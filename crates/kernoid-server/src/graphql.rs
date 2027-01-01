@@ -39,6 +39,7 @@ mod mail;
 mod notify;
 mod policies;
 mod privacy;
+mod program;
 #[cfg(feature = "relay")]
 mod relay;
 
@@ -58,6 +59,7 @@ pub struct QueryRoot(
     privacy::PrivacyQuery,
     limits::LimitsQuery,
     policies::PoliciesQuery,
+    program::ProgramQuery,
     #[cfg(feature = "eudi")] credentials::CredentialsQuery,
 );
 

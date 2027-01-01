@@ -246,7 +246,7 @@ it needs in the API description.
 | `roles.manage` | define roles, give and take them |
 | `projects.manage` | projects, their roles and grants to other tenants |
 | `applications.manage` | applications and their secrets; the tenant's keys as a SAML identity provider |
-| `authorizations.manage` | give and take project roles |
+| `authorizations.manage` | give and take project roles; `kernoid.access.read` and `kernoid.access.email` only with `directory.read` (KPR 0001, 7.9) |
 | `identity_providers.manage` | the tenant's external providers |
 | `provisioning.manage` | SCIM tokens, and connected services with what is sent to them (KPR 0023, 9) |
 | `tenant.notify.manage` | defaults and mandatory kinds of notices |
@@ -390,6 +390,9 @@ Properties kernoid adds to objects of the IETF's begin with `kernoid:` – `coll
 | `urn:kernoid:project:roles` | claim: the account's roles in the project |
 | `urn:kernoid:sync:<modseq>` | a WebDAV sync token (KPR 0004, 8.1) |
 | `urn:kernoid:problem:<name>` | problem types (section 10.5) |
+
+Project roles with a meaning to kernoid itself, for service accounts (KPR 0023, 5): `notify` (KPR 0019), `runner`
+(KPR 0018), `kernoid.access.read` and `kernoid.access.email` (KPR 0001, 7.9). New ones begin with `kernoid.`.
 
 ### 10.4 Prefixes of secrets
 
