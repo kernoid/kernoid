@@ -13,6 +13,11 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   empty list until then. Invitations work as before, with earlier versions too. A device of an earlier version that waits
   while its relay is updated may say until it is let in that the relay is behind; it then comes in by itself.
 
+### Fixed
+
+- **A device that waits to join a space may ask again when 20 requests wait**: after a break its relay refused it with 429,
+  although it had its place.
+
 ## [0.14.0] – 2027-01-01
 
 **Update soon – servers, relays, apps and programs on `kernoid-spaces`.** This release makes showing mail and files of others safer, and spaces no

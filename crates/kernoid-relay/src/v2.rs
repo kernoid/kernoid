@@ -1109,8 +1109,10 @@ async fn add_request(
     transaction!(relay.db, Isolation::Locked, |tx| {
         // Locked, so that who removes the space because nobody else is in it or waits to be (`holder`) does not miss it.
         lock_space(tx, &space).await?;
+        // A device that waits already has its place: it asks again after a break, or with another name.
+        let own = tx.get(requests.at([space.as_str(), &request.device.id.hex()]).read(&["member"])).await?;
         let waiting = tx.count(of_space("relay_requests", space.as_str()), MAX_REQUESTS).await?;
-        if waiting >= u64::from(MAX_REQUESTS) {
+        if own.is_none() && waiting >= u64::from(MAX_REQUESTS) {
             return Err(refused(StatusCode::TOO_MANY_REQUESTS, "too many requests waiting"));
         }
         let request = Object::new()

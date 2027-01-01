@@ -284,6 +284,33 @@ async fn a_device_that_waits_reads_nothing_of_a_space(relay: Setup) {
     }
 }
 
+on_each!(a_device_that_waits_keeps_its_place);
+async fn a_device_that_waits_keeps_its_place(relay: Setup) {
+    let laptop = HybridKeys::generate(D);
+    let founding = relay.found(&laptop, None).await;
+    let requests = path("kernoid", "requests");
+    let ask = async |keys: &HybridKeys, name: &str| {
+        let device = Device::new(keys, founding.person.clone(), "phone".parse().unwrap(), Some(name.into()));
+        let body = to_root(&Joining::new(&[1; 16], device, None)).unwrap();
+        relay.send("POST", &requests, Call { keys: Some(keys), ..Call::default() }, body).await.0
+    };
+    let waiting: Vec<HybridKeys> = (0..20).map(|_| HybridKeys::generate(D)).collect();
+    for keys in &waiting {
+        assert_eq!(ask(keys, "Phone").await, StatusCode::CREATED);
+    }
+    let late = HybridKeys::generate(D);
+    assert_eq!(ask(&late, "Late").await, StatusCode::TOO_MANY_REQUESTS);
+    for keys in [&waiting[0], &waiting[19]] {
+        assert_eq!(ask(keys, "Renamed").await, StatusCode::CREATED);
+    }
+    assert_eq!(ask(&late, "Late").await, StatusCode::TOO_MANY_REQUESTS);
+    let call = Call { keys: Some(&laptop), ..Call::default() };
+    let (_, answer) = relay.send("GET", &requests, call, vec![]).await;
+    let answer: Vec<Value> = serde_json::from_slice(&answer).unwrap();
+    let renamed = answer.iter().filter(|request| request["device"]["name"] == "Renamed").count();
+    assert_eq!((answer.len(), renamed), (20, 2));
+}
+
 /// A request that is over is not one that waits: the device is refused.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_request_that_is_gone_is_told_from_one_that_waits(pool: PgPool) {
