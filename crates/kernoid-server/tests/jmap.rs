@@ -1008,6 +1008,35 @@ async fn a_stream_outlasts_errors_of_the_database(pool: PgPool) {
     assert!(end.expect("it ends with the next look").is_none());
 }
 
+/// Takes `access_tokens` away while `watchers` of `account` are about to look whether their login stands: from then on none
+/// can. A look that began before had its answer and may still tell what it reads afterwards – and there is one: the first
+/// states make the account's mail store, which is a change. So the looks are not waited for by time, but seen waiting for
+/// the table.
+#[allow(clippy::disallowed_methods)] // a table that is gone for a while
+async fn without_access_tokens(pool: &PgPool, account: uuid::Uuid, watchers: i64) {
+    let mut gone = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE access_tokens RENAME TO access_tokens_gone").execute(&mut *gone).await.unwrap();
+    let all_wait = async {
+        loop {
+            kernoid_store::feed::publish(&mut pool.acquire().await.unwrap(), account).await.unwrap();
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(DISTINCT l.pid) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+                 WHERE NOT l.granted AND d.datname = current_database() AND l.relation = $1::regclass",
+            )
+            .bind("access_tokens_gone")
+            .fetch_one(&mut *gone)
+            .await
+            .unwrap();
+            if waiting == watchers {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), all_wait).await.expect("every watcher looks");
+    gone.commit().await.unwrap();
+}
+
 /// A WebSocket outlasts the same, and a server that stops does not wait for the next look of its streams.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 #[allow(clippy::disallowed_methods)] // tables that are gone for a while
@@ -1046,7 +1075,8 @@ async fn a_web_socket_outlasts_errors_of_the_database_and_ends_with_the_server(p
         sqlx::query(sql).execute(&pool).await.unwrap();
     };
 
-    run("ALTER TABLE access_tokens RENAME TO access_tokens_gone").await;
+    // The WebSocket's and the event stream's.
+    without_access_tokens(&pool, account, 2).await;
     let create = json!({
         "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
         "methodCalls": [["Mailbox/set", { "accountId": account, "create": { "n": { "name": "Projects" } } }, "a"]],
